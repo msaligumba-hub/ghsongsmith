@@ -1,0 +1,629 @@
+"""
+GH Songsmith laptop worker.
+
+It runs on the laptop next to ACE-Step (the free song AI). Every few seconds
+it asks the GH Songsmith site for the next song in line, has ACE-Step make it
+on this laptop's graphics card, and sends the finished MP3 files back to your
+Google Drive through the site.
+
+Only Python's own built-in modules are used, so it runs with the Python that
+comes inside the ACE-Step Windows package. No extra installs are needed.
+
+Settings are in songsmith.ini, next to this file.
+"""
+
+import base64
+import configparser
+import json
+import logging
+import os
+import re
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+VERSION = "1.1.0"
+HERE = os.path.dirname(os.path.abspath(__file__))
+# The GitHub repo the update check looks at for new releases ("owner/name").
+DEFAULT_UPDATE_REPO = "msaligumba-hub/ghsongsmith"
+
+log = logging.getLogger("songsmith")
+
+
+# ---------------------------------------------------------------------------
+# Settings
+# ---------------------------------------------------------------------------
+
+class Settings:
+    def __init__(self, path):
+        cp = configparser.ConfigParser(interpolation=None)
+        if not cp.read(path, encoding="utf-8"):
+            raise SystemExit(
+                "Could not find " + path + ".\n"
+                "Copy songsmith.example.ini to songsmith.ini and fill it in (see SETUP.md)."
+            )
+        self.site_url = cp.get("site", "web_app_url", fallback="").strip()
+        self.worker_key = cp.get("site", "worker_key", fallback="").strip()
+        self.ace_url = cp.get("acestep", "api_url", fallback="http://127.0.0.1:8001").strip().rstrip("/")
+        self.ace_key = cp.get("acestep", "api_key", fallback="").strip()
+        self.use_lm = cp.getboolean("acestep", "use_thinking", fallback=True)
+        self.steps = cp.getint("acestep", "inference_steps", fallback=8)
+        self.model = cp.get("acestep", "model", fallback="").strip()
+        self.poll_seconds = max(2, cp.getint("worker", "poll_seconds", fallback=5))
+        self.max_minutes = max(2, cp.getint("worker", "max_minutes_per_song", fallback=20))
+        self.laptop_name = cp.get("worker", "laptop_name", fallback="").strip() or socket.gethostname()
+        self.copy_folder = cp.get("worker", "save_copies_to", fallback="").strip()
+        self.check_updates = cp.getboolean("updates", "check_for_updates", fallback=True)
+        self.update_repo = cp.get("updates", "github_repo", fallback="").strip() or DEFAULT_UPDATE_REPO
+
+        problems = []
+        local_test = os.environ.get("SONGSMITH_TEST_SITE") == "1" and self.site_url.startswith("http://127.0.0.1:")
+        if not self.site_url.startswith("https://script.google.com/") and not local_test:
+            problems.append("web_app_url should be your Apps Script web app address (starts with https://script.google.com/).")
+        if len(self.worker_key) < 20:
+            problems.append("worker_key is missing. Copy it from the Apps Script log after running setup().")
+        if not re.match(r"^http://(127\.0\.0\.1|localhost)(:\d+)?$", self.ace_url):
+            problems.append("api_url should be the ACE-Step address on this laptop, like http://127.0.0.1:8001.")
+        if problems:
+            raise SystemExit("songsmith.ini needs fixing:\n- " + "\n- ".join(problems))
+
+
+# ---------------------------------------------------------------------------
+# HTTP helpers
+# ---------------------------------------------------------------------------
+
+def http_json(url, payload=None, headers=None, timeout=60):
+    data = None
+    hdrs = {"User-Agent": "GH-Songsmith-Worker/" + VERSION}
+    if headers:
+        hdrs.update(headers)
+    if payload is not None:
+        data = json.dumps(payload).encode("utf-8")
+        hdrs["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=hdrs, method="POST" if data is not None else "GET")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read().decode("utf-8", "replace")
+    try:
+        return json.loads(body)
+    except ValueError:
+        raise RuntimeError("Expected JSON but got: " + body[:200])
+
+
+def http_bytes(url, headers=None, timeout=120):
+    hdrs = {"User-Agent": "GH-Songsmith-Worker/" + VERSION}
+    if headers:
+        hdrs.update(headers)
+    req = urllib.request.Request(url, headers=hdrs)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read()
+
+
+# ---------------------------------------------------------------------------
+# The GH Songsmith site (Apps Script)
+# ---------------------------------------------------------------------------
+
+class Site:
+    def __init__(self, s):
+        self.s = s
+
+    def call(self, action, timeout=90, **fields):
+        payload = dict(fields, key=self.s.worker_key, action=action)
+        # Apps Script answers a POST with a redirect; urllib follows it with a GET, which is what Apps Script expects.
+        result = http_json(self.s.site_url, payload, timeout=timeout)
+        if not result.get("ok"):
+            raise RuntimeError("Site said: " + str(result.get("error")))
+        return result
+
+
+# ---------------------------------------------------------------------------
+# ACE-Step (runs on this laptop)
+# ---------------------------------------------------------------------------
+
+class AceStep:
+    def __init__(self, s):
+        self.s = s
+
+    def _headers(self):
+        return {"Authorization": "Bearer " + self.s.ace_key} if self.s.ace_key else {}
+
+    def healthy(self):
+        try:
+            r = http_json(self.s.ace_url + "/health", headers=self._headers(), timeout=5)
+            return (r.get("data") or {}).get("status") == "ok"
+        except Exception:
+            return False
+
+    def submit(self, payload):
+        r = http_json(self.s.ace_url + "/release_task", payload, headers=self._headers(), timeout=60)
+        if r.get("code") != 200 or not r.get("data") or not r["data"].get("task_id"):
+            raise RuntimeError("ACE-Step did not take the song: " + str(r.get("error") or r))
+        return r["data"]["task_id"]
+
+    def query(self, task_id):
+        r = http_json(self.s.ace_url + "/query_result", {"task_id_list": [task_id]}, headers=self._headers(), timeout=30)
+        items = r.get("data") or []
+        if not items:
+            return {"status": 0}
+        return items[0]
+
+    def download(self, file_ref):
+        """file_ref is what ACE-Step returned: usually /v1/audio?path=..., sometimes a full path on this laptop."""
+        if file_ref.startswith("/v1/audio"):
+            return http_bytes(self.s.ace_url + file_ref, headers=self._headers())
+        if file_ref.startswith("http://127.0.0.1") or file_ref.startswith("http://localhost"):
+            return http_bytes(file_ref, headers=self._headers())
+        if os.path.isabs(file_ref) and os.path.isfile(file_ref):
+            with open(file_ref, "rb") as f:
+                return f.read()
+        raise RuntimeError("Could not find the song file ACE-Step made: " + file_ref[:120])
+
+
+def build_request(job, s):
+    """Turn a GH Songsmith job into an ACE-Step /release_task request."""
+    duration = int(job.get("duration") or 150)
+    versions = 2 if int(job.get("versions") or 1) == 2 else 1
+    language = job.get("language") or "auto"
+    instrumental = bool(job.get("instrumental"))
+
+    req = {
+        "audio_format": "mp3",
+        "batch_size": versions,
+        "inference_steps": s.steps,
+        "use_random_seed": True,
+    }
+    if s.model:
+        req["model"] = s.model
+
+    if job.get("mode") == "describe":
+        # The AI writes the lyrics and style from the description.
+        query = (job.get("description") or "").strip()
+        minutes, seconds = divmod(duration, 60)
+        length = "%d minute%s" % (minutes, "" if minutes == 1 else "s") if minutes else ""
+        if seconds:
+            length = (length + " " if length else "") + "%d seconds" % seconds
+        query += ". About " + length + " long."
+        if instrumental:
+            query += " Instrumental, no vocals."
+        req["sample_query"] = query
+        req["thinking"] = True
+        req["audio_duration"] = duration
+        if language != "auto":
+            req["vocal_language"] = language
+    else:
+        req["prompt"] = (job.get("style") or "").strip()
+        req["lyrics"] = "[Instrumental]" if instrumental else (job.get("lyrics") or "").strip()
+        req["thinking"] = bool(s.use_lm)
+        req["audio_duration"] = duration
+        if instrumental:
+            req["vocal_language"] = "unknown"
+        elif language == "auto":
+            req["vocal_language"] = "unknown"
+            req["use_cot_language"] = True
+        else:
+            req["vocal_language"] = language
+            req["use_cot_language"] = False
+        if job.get("bpm"):
+            req["bpm"] = int(job["bpm"])
+        if job.get("key"):
+            req["key_scale"] = job["key"]
+    return req
+
+
+def parse_result(item):
+    """ACE-Step puts the result list in a JSON string. Return (status, list_of_dicts)."""
+    status = int(item.get("status", 0) or 0)
+    raw = item.get("result")
+    entries = []
+    if isinstance(raw, str) and raw.strip():
+        try:
+            entries = json.loads(raw)
+        except ValueError:
+            entries = []
+    elif isinstance(raw, list):
+        entries = raw
+    entries = [e for e in entries if isinstance(e, dict)]
+    return status, entries
+
+
+def progress_text(item, entries, started):
+    secs = int(time.time() - started)
+    pct = None
+    for e in entries:
+        if isinstance(e.get("progress"), (int, float)) and e["progress"] > 0:
+            pct = e["progress"]
+    stage = ""
+    for e in entries:
+        if e.get("stage"):
+            stage = str(e["stage"])
+    text = "Making it on the laptop"
+    if pct is not None:
+        text += " (%d%%)" % round(pct * 100 if pct <= 1 else pct)
+    elif stage and stage != "queued":
+        text += " (" + stage.replace("_", " ") + ")"
+    return text + ", %d:%02d so far" % divmod(secs, 60)
+
+
+# ---------------------------------------------------------------------------
+# Worker loop
+# ---------------------------------------------------------------------------
+
+class Worker:
+    def __init__(self, s):
+        self.s = s
+        self.site = Site(s)
+        self.ace = AceStep(s)
+        self.current_job = None
+        self.engine_state = "starting"
+        self.stop = threading.Event()
+        self.gpu = gpu_name()
+        self.update_available = None
+
+    def info(self):
+        return {
+            "name": self.s.laptop_name,
+            "gpu": self.gpu,
+            "engine": self.engine_state,
+            "busy": self.current_job is not None,
+            "version": VERSION,
+            "update": self.update_available or "",
+        }
+
+    # A small thread tells the site "I'm here" every 30 seconds, also while a song is being made.
+    def heartbeat_loop(self):
+        while not self.stop.wait(30):
+            try:
+                self.site.call("heartbeat", timeout=30, info=self.info())
+            except Exception as e:
+                log.debug("Heartbeat failed: %s", e)
+
+    # Once at start and then once a day, look on GitHub for a newer release.
+    def update_loop(self):
+        while True:
+            try:
+                latest = latest_release(self.s.update_repo)
+                if latest and version_tuple(latest["version"]) > version_tuple(VERSION):
+                    if self.update_available != latest["version"]:
+                        log.info("*** Update available: GH Songsmith %s (you have %s). "
+                                 "Close this window and double-click Update-Songsmith.bat. ***",
+                                 latest["version"], VERSION)
+                    self.update_available = latest["version"]
+                else:
+                    self.update_available = None
+            except Exception as e:
+                log.debug("Update check failed: %s", e)
+            if self.stop.wait(24 * 3600):
+                return
+
+    def run(self):
+        threading.Thread(target=self.heartbeat_loop, daemon=True).start()
+        if self.s.check_updates:
+            threading.Thread(target=self.update_loop, daemon=True).start()
+        log.info("GH Songsmith worker %s started on %s", VERSION, self.s.laptop_name)
+        log.info("Waiting for ACE-Step at %s ...", self.s.ace_url)
+        warned = False
+        backoff = self.s.poll_seconds
+        while not self.stop.is_set():
+            if not self.ace.healthy():
+                self.engine_state = "starting"
+                if not warned:
+                    log.info("ACE-Step is not answering yet. It can take a few minutes to start (longer the first time, while it downloads the models).")
+                    warned = True
+                try:
+                    self.site.call("heartbeat", timeout=30, info=self.info())
+                except Exception:
+                    pass
+                self.stop.wait(10)
+                continue
+            if warned or self.engine_state != "ready":
+                log.info("ACE-Step is ready. Waiting for songs.")
+                warned = False
+            self.engine_state = "ready"
+            try:
+                job = self.site.call("next", info=self.info()).get("job")
+                backoff = self.s.poll_seconds
+            except Exception as e:
+                log.warning("Could not reach the GH Songsmith site: %s", e)
+                self.stop.wait(backoff)
+                backoff = min(backoff * 2, 120)
+                continue
+            if not job:
+                self.stop.wait(self.s.poll_seconds)
+                continue
+            self.make_song(job)
+
+    def make_song(self, job):
+        self.current_job = job
+        title = job.get("title") or "Untitled"
+        log.info("Making \"%s\" (%s, %ss, %s version%s)", title, job.get("mode"), job.get("duration"),
+                 job.get("versions"), "" if job.get("versions") == 1 else "s")
+        started = time.time()
+        try:
+            request = build_request(job, self.s)
+            task_id = self.ace.submit(request)
+            log.info("ACE-Step task %s", task_id)
+            last_progress = 0
+            deadline = started + self.s.max_minutes * 60
+            while True:
+                if self.stop.is_set():
+                    raise KeyboardInterrupt
+                item = self.ace.query(task_id)
+                status, entries = parse_result(item)
+                if status == 1:
+                    break
+                if status == 2:
+                    err = ""
+                    for e in entries:
+                        err = err or e.get("error") or ""
+                    raise RuntimeError("ACE-Step could not make the song. " + (err or str(item.get("progress_text") or ""))[:300])
+                if time.time() > deadline:
+                    raise RuntimeError("It took longer than %d minutes, so it was stopped." % self.s.max_minutes)
+                if time.time() - last_progress > 10:
+                    last_progress = time.time()
+                    try:
+                        self.site.call("progress", id=job["id"], text=progress_text(item, entries, started), info=self.info())
+                    except Exception as e:
+                        log.debug("Progress update failed: %s", e)
+                time.sleep(2)
+
+            files = [e.get("file") for e in entries if e.get("file")]
+            if not files:
+                raise RuntimeError("ACE-Step finished but gave no audio file.")
+            first = entries[0]
+            caption = first.get("prompt") or ""
+            lyrics = first.get("lyrics") or ""
+            metas = first.get("metas") or {}
+
+            try:
+                self.site.call("progress", id=job["id"], text="Saving to Google Drive", info=self.info())
+            except Exception:
+                pass
+
+            file_ids = []
+            for i, ref in enumerate(files[:2]):
+                audio = self.ace.download(ref)
+                ext = guess_ext(ref, audio)
+                self.save_copy(title, i, ext, audio)
+                file_id = self.upload_with_retry(job["id"], i, ext, audio)
+                file_ids.append(file_id)
+
+            self.site.call("complete", id=job["id"], fileIds=file_ids, caption=caption, lyrics=lyrics,
+                           metas=clean_metas(metas), info=self.info())
+            log.info("Done: \"%s\" in %d:%02d", title, *divmod(int(time.time() - started), 60))
+        except KeyboardInterrupt:
+            log.info("Stopping: putting \"%s\" back in line.", title)
+            try:
+                self.site.call("release", id=job["id"], timeout=20)
+            except Exception:
+                pass
+            raise
+        except Exception as e:
+            log.error("Failed: \"%s\": %s", title, e)
+            try:
+                self.site.call("fail", id=job["id"], error=friendly_error(e), info=self.info())
+            except Exception as e2:
+                log.error("Could not tell the site about the failure: %s", e2)
+        finally:
+            self.current_job = None
+
+    def upload_with_retry(self, song_id, index, ext, audio):
+        b64 = base64.b64encode(audio).decode("ascii")
+        last = None
+        for attempt in range(4):
+            try:
+                return self.site.call("upload", timeout=300, id=song_id, index=index, ext=ext, b64=b64)["fileId"]
+            except Exception as e:
+                last = e
+                log.warning("Upload try %d failed: %s", attempt + 1, e)
+                time.sleep(5 * (attempt + 1))
+        raise RuntimeError("Could not save the song to Google Drive: %s" % last)
+
+    def save_copy(self, title, index, ext, audio):
+        if not self.s.copy_folder:
+            return
+        try:
+            folder = os.path.expandvars(os.path.expanduser(self.s.copy_folder))
+            os.makedirs(folder, exist_ok=True)
+            safe = re.sub(r'[\\/:*?"<>|]+', " ", title).strip()[:80] or "Song"
+            stamp = time.strftime("%Y-%m-%d %H-%M")
+            path = os.path.join(folder, "%s (v%d) %s.%s" % (safe, index + 1, stamp, ext))
+            with open(path, "wb") as f:
+                f.write(audio)
+            log.info("Saved a copy: %s", path)
+        except Exception as e:
+            log.warning("Could not save a copy on the laptop: %s", e)
+
+
+def gpu_name():
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=10)
+        return out.stdout.strip().splitlines()[0][:80] if out.returncode == 0 and out.stdout.strip() else ""
+    except Exception:
+        return ""
+
+
+def guess_ext(ref, audio):
+    m = re.search(r"\.(mp3|wav|flac|opus|ogg|m4a)(?:$|[&?%])", urllib.parse.unquote(ref).lower())
+    if m:
+        return m.group(1)
+    if audio[:3] == b"ID3" or audio[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2"):
+        return "mp3"
+    if audio[:4] == b"RIFF":
+        return "wav"
+    if audio[:4] == b"fLaC":
+        return "flac"
+    return "mp3"
+
+
+def clean_metas(m):
+    out = {}
+    for k in ("bpm", "duration", "keyscale", "timesignature", "genres"):
+        v = m.get(k) if isinstance(m, dict) else None
+        if v not in (None, ""):
+            out[k] = v if isinstance(v, (int, float)) else str(v)[:80]
+    return out
+
+
+def friendly_error(e):
+    text = str(e)
+    low = text.lower()
+    if "out of memory" in low or "cuda oom" in low:
+        return "The laptop ran out of graphics memory. Try a shorter song or 1 version."
+    if "5hz lm init failed" in low:
+        return "The lyric helper (LM) could not start on the laptop. Use 'I have lyrics', or set use_thinking = no in songsmith.ini."
+    if isinstance(e, urllib.error.URLError):
+        return "The laptop lost its connection while making the song."
+    return text[:400]
+
+
+# ---------------------------------------------------------------------------
+# Updates from GitHub releases
+# ---------------------------------------------------------------------------
+
+def version_tuple(v):
+    nums = re.findall(r"\d+", str(v))[:3]
+    return tuple(int(n) for n in nums) + (0,) * (3 - len(nums))
+
+
+def latest_release(repo):
+    """The newest published release of owner/name on GitHub, or None."""
+    if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+        return None
+    try:
+        r = http_json("https://api.github.com/repos/%s/releases/latest" % repo,
+                      headers={"Accept": "application/vnd.github+json"}, timeout=20)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:  # no release yet (or the repo is private)
+            return None
+        raise
+    tag = str(r.get("tag_name") or "")
+    if not re.match(r"^v?\d+\.\d+(\.\d+)?$", tag):
+        return None
+    zip_url = ""
+    for a in r.get("assets") or []:
+        name = str(a.get("name") or "")
+        url = str(a.get("browser_download_url") or "")
+        if name.lower().startswith("gh-songsmith") and name.lower().endswith(".zip") and url.startswith("https://github.com/"):
+            zip_url = url
+            break
+    return {"version": tag.lstrip("v"), "zip_url": zip_url, "page": "https://github.com/%s/releases/latest" % repo}
+
+
+# Files in the laptop folder that an update may replace. songsmith.ini is never touched.
+UPDATABLE = ("songsmith_worker.py", "Start-Songsmith.bat", "Update-Songsmith.bat", "songsmith.example.ini")
+
+
+def install_update(settings_path):
+    """Download the newest release zip and replace the laptop files. Run by Update-Songsmith.bat."""
+    import io
+    import shutil
+    import zipfile
+
+    repo = DEFAULT_UPDATE_REPO
+    if os.path.exists(settings_path):
+        cp = configparser.ConfigParser(interpolation=None)
+        cp.read(settings_path, encoding="utf-8")
+        repo = cp.get("updates", "github_repo", fallback="").strip() or DEFAULT_UPDATE_REPO
+
+    print("Checking GitHub (%s) for the newest GH Songsmith..." % repo)
+    latest = latest_release(repo)
+    if not latest:
+        print("No published release found. Nothing to do.")
+        return 1
+    if version_tuple(latest["version"]) <= version_tuple(VERSION):
+        print("You already have the newest version (%s)." % VERSION)
+        return 0
+    if not latest["zip_url"]:
+        print("Version %s is out, but its zip file isn't attached yet. Try again in a few minutes," % latest["version"])
+        print("or download it yourself from " + latest["page"])
+        return 1
+
+    print("Downloading GH Songsmith %s..." % latest["version"])
+    data = http_bytes(latest["zip_url"], timeout=300)
+    z = zipfile.ZipFile(io.BytesIO(data))
+    names = z.namelist()
+    laptop = [n for n in names if re.match(r"^[^/]+/laptop/[^/]+$", n)]
+    if not any(n.endswith("/laptop/songsmith_worker.py") for n in laptop):
+        print("That zip doesn't look like a GH Songsmith package. Nothing was changed.")
+        return 1
+
+    backup = os.path.join(HERE, "backup-" + VERSION)
+    os.makedirs(backup, exist_ok=True)
+    for n in laptop:
+        base = n.rsplit("/", 1)[1]
+        if base not in UPDATABLE:
+            continue
+        target = os.path.join(HERE, base)
+        if os.path.exists(target):
+            shutil.copy2(target, os.path.join(backup, base))
+        with open(target, "wb") as f:
+            f.write(z.read(n))
+        print("  updated " + base)
+
+    # Keep the website files and guide next to it, so you can see if they changed.
+    web = os.path.join(HERE, "website-files")
+    os.makedirs(web, exist_ok=True)
+    changed = []
+    for n in names:
+        m = re.match(r"^[^/]+/(apps-script/[^/]+|SETUP\.md)$", n)
+        if not m:
+            continue
+        base = m.group(1).rsplit("/", 1)[-1]
+        target = os.path.join(web, base)
+        new = z.read(n)
+        old = open(target, "rb").read() if os.path.exists(target) else None
+        if old != new and base in ("Code.gs", "Index.html"):
+            changed.append(base)
+        with open(target, "wb") as f:
+            f.write(new)
+
+    print("")
+    print("Done. GH Songsmith is now version %s. Your old files are in %s." % (latest["version"], backup))
+    print("The website files for this version are in the website-files folder.")
+    if changed:
+        print("These website files changed: " + ", ".join(changed) + ".")
+        print("Paste them into your Apps Script project and deploy a new version (see SETUP.md).")
+    print("Start GH Songsmith again with Start-Songsmith.bat.")
+    return 0
+
+
+def setup_logging():
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s  %(message)s",
+        datefmt="%H:%M:%S",
+        handlers=[
+            logging.StreamHandler(sys.stdout),
+            logging.FileHandler(os.path.join(HERE, "songsmith-worker.log"), encoding="utf-8"),
+        ],
+    )
+
+
+def main():
+    config = os.environ.get("SONGSMITH_CONFIG") or os.path.join(HERE, "songsmith.ini")
+    if "--update" in sys.argv:
+        sys.exit(install_update(config))
+    setup_logging()
+    worker = Worker(Settings(config))
+
+    def on_signal(signum, frame):
+        worker.stop.set()
+
+    signal.signal(signal.SIGINT, on_signal)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, on_signal)
+    try:
+        worker.run()
+    except KeyboardInterrupt:
+        pass
+    log.info("GH Songsmith worker stopped.")
+
+
+if __name__ == "__main__":
+    main()

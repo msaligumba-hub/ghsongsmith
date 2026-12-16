@@ -1,0 +1,52 @@
+# GH Songsmith 1.1.0
+
+Make full songs (vocals and music) from a style and lyrics, or from a short description.
+The songs are made on your own laptop by ACE-Step 1.5 (free, MIT license). A Google Apps
+Script web app takes the requests from any phone or computer, keeps the queue in a Google
+Sheet, and saves the finished MP3s in a private Google Drive folder.
+
+Start with **SETUP.md**.
+
+## What's in here
+
+- `apps-script/Code.gs` - the backend (queue, PIN check, laptop API, Drive saving)
+- `apps-script/Index.html` - the web page
+- `apps-script/appsscript.json` - optional project manifest (time zone, web app settings)
+- `laptop/songsmith_worker.py` - the laptop worker (Python standard library only; runs on
+  the Python that comes with the ACE-Step Windows package)
+- `laptop/Start-Songsmith.bat` - starts ACE-Step and the worker
+- `laptop/songsmith.example.ini` - settings to copy to songsmith.ini
+- `laptop/Update-Songsmith.bat` - downloads the newest release and replaces the laptop files
+  (never songsmith.ini)
+- `.github/workflows/release-zip.yml` - when a release is published, attaches
+  `GH-Songsmith-<version>.zip`, which the update uses
+- `tests/` - stand-ins used to test without a GPU: `gas_mock.js` runs Code.gs in Node,
+  `mock_acestep.py` imitates ACE-Step's REST API (and checks request fields against
+  ACE-Step's own source), `test_page.js` drives the page in jsdom, `upd_test.py` and `loop_test.py`
+  test the update check and installer against a fake release.
+
+## How the laptop talks to ACE-Step
+
+ACE-Step's REST API on http://127.0.0.1:8001: `POST /release_task`, then `POST /query_result`
+until status is 1 (done) or 2 (failed), then `GET /v1/audio?path=...` for each MP3.
+"I have lyrics" sends `prompt` + `lyrics` (`[Instrumental]` for no vocals);
+"Just describe it" sends `sample_query` so ACE-Step's lyric model writes the song.
+
+## Updates
+
+Once a day the worker asks `api.github.com/repos/<github_repo>/releases/latest` (default
+`msaligumba-hub/ghsongsmith`) for the newest tag. If it is higher than the worker's VERSION,
+the worker window and the web page say an update is out. `Update-Songsmith.bat` runs
+`songsmith_worker.py --update`, which downloads the release's GH-Songsmith zip (only from
+github.com), backs up the old laptop files and writes the new ones. Website files go to
+`laptop/website-files/` for pasting into Apps Script.
+
+## Never commit
+
+Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `songsmith.ini`.
+`.gitignore` keeps songsmith.ini and the backup and website-files folders out.
+
+## Changes
+
+- 1.1.0: update check, Update-Songsmith.bat, release zip workflow.
+- 1.0.0: first version.

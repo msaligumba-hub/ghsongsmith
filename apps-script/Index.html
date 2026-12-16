@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<title>GH Songsmith</title>
+<style>
+  :root {
+    --paper: #f7f3ea;
+    --card: #fffdf8;
+    --ink: #1d2433;
+    --muted: #6b6f7a;
+    --line: #e4ddcd;
+    --teal: #0f766e;
+    --teal-soft: #d8efe9;
+    --brass: #a8691b;
+    --brass-soft: #f5e6cc;
+    --plum: #6b3a63;
+    --danger: #b42318;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--paper); color: var(--ink);
+    font: 15px/1.5 -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  h1, h2, h3 { font-family: Georgia, "Times New Roman", serif; font-weight: 600; margin: 0; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  .hidden { display: none !important; }
+
+  /* Top bar */
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 14px 22px;
+    border-bottom: 1px solid var(--line); background: var(--card);
+    position: sticky; top: 0; z-index: 5;
+  }
+  header h1 { font-size: 22px; letter-spacing: .3px; }
+  header h1 span { color: var(--teal); }
+  .grow { flex: 1; }
+  .laptop { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted);
+    padding: 6px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--paper); }
+  .dot { width: 9px; height: 9px; border-radius: 50%; background: #b9b2a3; }
+  .dot.on { background: #16a34a; box-shadow: 0 0 0 3px #dcfce7; }
+
+  main { display: grid; grid-template-columns: minmax(320px, 460px) 1fr; gap: 22px; padding: 22px; max-width: 1240px; margin: 0 auto; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; padding: 14px; } header { padding: 12px 14px; } }
+
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  .panel h2 { font-size: 20px; margin-bottom: 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 14px; }
+
+  /* Mode switch */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; padding: 3px; margin-bottom: 16px; }
+  .modes button { border: 0; background: transparent; padding: 8px; border-radius: 8px; cursor: pointer; color: var(--muted); }
+  .modes button.active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 600; }
+
+  label.field { display: block; font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
+  label.field small { font-weight: 400; color: var(--muted); }
+  input[type=text], input[type=number], input[type=password], select, textarea {
+    width: 100%; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: #fff;
+    outline: none; transition: border-color .15s;
+  }
+  input:focus, select:focus, textarea:focus { border-color: var(--teal); }
+  textarea { resize: vertical; min-height: 90px; }
+  #lyrics { min-height: 220px; font-family: Consolas, "Courier New", monospace; font-size: 14px; }
+
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .chip { border: 1px solid var(--line); background: var(--paper); border-radius: 999px; padding: 4px 10px; font-size: 12.5px; cursor: pointer; }
+  .chip:hover { border-color: var(--teal); color: var(--teal); }
+  .chip.tag { background: var(--teal-soft); border-color: transparent; color: var(--teal); font-family: Consolas, monospace; }
+
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .toggle { display: flex; align-items: center; gap: 10px; margin-top: 14px; font-size: 14px; cursor: pointer; user-select: none; }
+  .toggle input { width: 18px; height: 18px; accent-color: var(--teal); }
+  input[type=range] { width: 100%; accent-color: var(--teal); }
+  .rangeval { float: right; font-weight: 400; color: var(--muted); }
+  details { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
+  summary { cursor: pointer; color: var(--muted); font-size: 13px; }
+
+  .btn { border: 0; border-radius: 10px; padding: 12px 16px; cursor: pointer; font-weight: 600; }
+  .btn.primary { background: var(--teal); color: #fff; width: 100%; margin-top: 18px; font-size: 16px; }
+  .btn.primary:hover { background: #0b5f58; }
+  .btn.primary:disabled { background: #9cc8c2; cursor: default; }
+  .btn.small { padding: 6px 10px; font-size: 13px; font-weight: 500; background: var(--paper); border: 1px solid var(--line); }
+  .btn.small:hover { border-color: var(--ink); }
+  .btn.small.danger:hover { border-color: var(--danger); color: var(--danger); }
+
+  .note { margin-top: 10px; font-size: 13px; padding: 10px 12px; border-radius: 10px; }
+  .note.err { background: #fee4e2; color: var(--danger); }
+  .note.ok { background: var(--teal-soft); color: var(--teal); }
+  .note.warn { background: var(--brass-soft); color: var(--brass); }
+
+  /* Library */
+  .libhead { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; }
+  .libhead input { max-width: 240px; padding: 7px 10px; }
+  .empty { text-align: center; color: var(--muted); padding: 50px 20px; border: 1px dashed var(--line); border-radius: var(--radius); }
+  .song { display: grid; grid-template-columns: 74px 1fr; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line); }
+  .song:last-child { border-bottom: 0; }
+  .cover { width: 74px; height: 74px; border-radius: 12px; position: relative; overflow: hidden; }
+  .cover svg { position: absolute; inset: 0; }
+  .song h3 { font-size: 17px; }
+  .meta { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+  .styleline { font-size: 13px; margin-top: 4px; color: #3b4252; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-left: 6px; vertical-align: 2px; }
+  .badge.waiting { background: #ece8de; color: var(--muted); }
+  .badge.making { background: var(--brass-soft); color: var(--brass); }
+  .badge.ready { background: var(--teal-soft); color: var(--teal); }
+  .badge.failed { background: #fee4e2; color: var(--danger); }
+  .bar { height: 4px; background: #ece8de; border-radius: 4px; margin-top: 8px; overflow: hidden; }
+  .bar i { display: block; height: 100%; width: 40%; background: var(--brass); border-radius: 4px; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { 0% { margin-left: -40%; } 100% { margin-left: 100%; } }
+  .actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  audio { width: 100%; margin-top: 8px; height: 36px; }
+  .lyricsbox { white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12.5px; background: var(--paper); border-radius: 10px; padding: 10px; margin-top: 8px; max-height: 260px; overflow: auto; }
+
+  /* PIN screen */
+  .gate { max-width: 360px; margin: 12vh auto; text-align: center; }
+  .gate .panel { padding: 28px; }
+  .gate h2 { font-size: 26px; margin: 12px 0 4px; }
+</style>
+</head>
+<body>
+
+<!-- PIN screen -->
+<div id="gate" class="gate hidden">
+  <div class="panel">
+    <div id="gateLogo"></div>
+    <h2>GH Songsmith</h2>
+    <p class="sub">Songs made on our own laptop. Type the PIN to start.</p>
+    <input id="pin" type="password" placeholder="PIN" autocomplete="current-password">
+    <button class="btn primary" id="pinBtn">Open</button>
+    <div id="gateMsg"></div>
+  </div>
+</div>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <header>
+    <span id="headLogo"></span>
+    <h1>GH <span>Songsmith</span></h1>
+    <div class="grow"></div>
+    <div class="laptop" title="The laptop makes the songs. It has to be on, with GH Songsmith running.">
+      <span class="dot" id="dot"></span><span id="laptopText">Checking the laptop…</span>
+    </div>
+  </header>
+
+  <main>
+    <section class="panel">
+      <h2>Make a song</h2>
+      <p class="sub">Your request waits in line until the laptop makes it.</p>
+
+      <div class="modes">
+        <button id="modeWrite" class="active" type="button">I have lyrics</button>
+        <button id="modeDescribe" type="button">Just describe it</button>
+      </div>
+
+      <label class="field" for="title">Song title</label>
+      <input id="title" type="text" maxlength="120" placeholder="Faithful Every Morning">
+
+      <div id="describeBox" class="hidden">
+        <label class="field" for="description">What should the song be like? <small>The AI writes the lyrics and picks the style.</small></label>
+        <textarea id="description" maxlength="600" placeholder="A joyful Tagalog worship song about God's faithfulness, acoustic guitar, choir in the last chorus"></textarea>
+      </div>
+
+      <div id="writeBox">
+        <label class="field" for="style">Style <small>genre, mood, instruments, voice</small></label>
+        <textarea id="style" maxlength="600" style="min-height:70px" placeholder="Contemporary worship ballad, warm female vocal, piano and pads, slow build, big final chorus"></textarea>
+        <div class="chips" id="styleChips"></div>
+
+        <div id="lyricsWrap">
+          <label class="field" for="lyrics">Lyrics <small>mark the parts with the buttons</small></label>
+          <div class="chips" id="tagChips" style="margin:0 0 8px"></div>
+          <textarea id="lyrics" maxlength="6000" placeholder="[Verse]&#10;Every morning Your mercy is new&#10;...&#10;&#10;[Chorus]&#10;..."></textarea>
+        </div>
+      </div>
+
+      <label class="toggle"><input type="checkbox" id="instrumental"> Instrumental (no singing)</label>
+
+      <label class="field">Length <span class="rangeval" id="durLabel">2:30</span></label>
+      <input type="range" id="duration" min="30" max="360" step="15" value="150">
+
+      <div class="row">
+        <div>
+          <label class="field" for="language">Singing language</label>
+          <select id="language">
+            <option value="auto">Let it decide</option>
+            <option value="en">English</option>
+            <option value="tl">Tagalog</option>
+            <option value="es">Spanish</option>
+            <option value="id">Indonesian</option>
+            <option value="ms">Malay</option>
+            <option value="ko">Korean</option>
+            <option value="ja">Japanese</option>
+            <option value="zh">Chinese</option>
+            <option value="pt">Portuguese</option>
+            <option value="fr">French</option>
+            <option value="de">German</option>
+            <option value="hi">Hindi</option>
+            <option value="vi">Vietnamese</option>
+            <option value="th">Thai</option>
+          </select>
+        </div>
+        <div>
+          <label class="field" for="versions">Versions</label>
+          <select id="versions">
+            <option value="2">2 to pick from</option>
+            <option value="1">1 (faster)</option>
+          </select>
+        </div>
+      </div>
+
+      <details id="moreBox">
+        <summary>More options</summary>
+        <div class="row">
+          <div>
+            <label class="field" for="bpm">Tempo (BPM) <small>blank = auto</small></label>
+            <input id="bpm" type="number" min="30" max="300" placeholder="72">
+          </div>
+          <div>
+            <label class="field" for="key">Key <small>blank = auto</small></label>
+            <select id="key"></select>
+          </div>
+        </div>
+      </details>
+
+      <button class="btn primary" id="makeBtn" type="button">Add to the queue</button>
+      <div id="formMsg"></div>
+    </section>
+
+    <section class="panel">
+      <div class="libhead">
+        <h2>Your songs</h2>
+        <div class="grow"></div>
+        <input id="search" type="text" placeholder="Search songs">
+      </div>
+      <div id="list"></div>
+    </section>
+  </main>
+</div>
+
+<script>
+  // ---------- small helpers ----------
+  var $ = function (id) { return document.getElementById(id); };
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function call(fn) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) {
+        reject(new Error((e && e.message) || String(e)));
+      });
+      runner[fn].apply(runner, args);
+    });
+  }
+  function fmtTime(sec) { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2); }
+  function ago(iso) {
+    if (!iso) return '';
+    var s = (Date.now() - Date.parse(iso)) / 1000;
+    if (s < 60) return 'just now';
+    if (s < 3600) return Math.round(s / 60) + ' min ago';
+    if (s < 86400) return Math.round(s / 3600) + ' h ago';
+    return new Date(iso).toLocaleDateString();
+  }
+  function msg(el, kind, text) { el.innerHTML = text ? '<div class="note ' + kind + '">' + esc(text) + '</div>' : ''; }
+
+  // A logo of our own: a little anvil with a note above it.
+  function logo(size) {
+    return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 40 40" aria-hidden="true">' +
+      '<rect x="1" y="1" width="38" height="38" rx="10" fill="#0f766e"/>' +
+      '<path d="M9 25h16c0 2-2 3-4 3l1 3h-10l1-3c-2 0-4-1-4-3z" fill="#f7f3ea"/>' +
+      '<path d="M25 25l6-2v2z" fill="#f7f3ea"/>' +
+      '<path d="M20 8v10.5a2.6 2.6 0 1 1-1.6-2.4V10l7-1.6v3z" fill="#e9b35f"/></svg>';
+  }
+
+  // A cover picture made from the song id, so each song looks different.
+  var PALETTES = [
+    ['#0f766e', '#e9b35f'], ['#6b3a63', '#f0c6a8'], ['#1f3a5f', '#8fc1c4'],
+    ['#7a4b14', '#f3dca8'], ['#2f5d3a', '#cfe3a4'], ['#8a2f2f', '#f2c4a0']
+  ];
+  function hash(s) { var h = 0; for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return Math.abs(h); }
+  function cover(id) {
+    var h = hash(id), p = PALETTES[h % PALETTES.length], waves = '';
+    for (var i = 0; i < 4; i++) {
+      var y = 30 + i * 12 + (h >> (i * 3)) % 8, a = 6 + (h >> (i * 2)) % 10;
+      waves += '<path d="M0 ' + y + ' Q 18 ' + (y - a) + ' 37 ' + y + ' T 74 ' + y + '" stroke="' + p[1] + '" stroke-opacity="' + (0.9 - i * 0.18) + '" stroke-width="3" fill="none"/>';
+    }
+    var cx = 14 + h % 46, cy = 12 + (h >> 4) % 16;
+    return '<svg viewBox="0 0 74 74" width="74" height="74"><rect width="74" height="74" fill="' + p[0] + '"/>' +
+      '<circle cx="' + cx + '" cy="' + cy + '" r="9" fill="' + p[1] + '" fill-opacity=".85"/>' + waves + '</svg>';
+  }
+
+  // ---------- PIN ----------
+  var PIN = localStorage.getItem('songsmith_pin') || '';
+  $('gateLogo').innerHTML = logo(54);
+  $('headLogo').innerHTML = logo(32);
+
+  function showGate(text) {
+    $('app').classList.add('hidden'); $('gate').classList.remove('hidden');
+    msg($('gateMsg'), 'err', text || '');
+  }
+  function tryPin(pin) {
+    return call('apiLogin', pin).then(function () {
+      PIN = pin; localStorage.setItem('songsmith_pin', pin);
+      $('gate').classList.add('hidden'); $('app').classList.remove('hidden');
+      refresh(); startPolling();
+    });
+  }
+  $('pinBtn').onclick = function () {
+    var pin = $('pin').value.trim();
+    if (!pin) return;
+    $('pinBtn').disabled = true;
+    tryPin(pin).catch(function (e) { showGate(e.message); }).then(function () { $('pinBtn').disabled = false; });
+  };
+  $('pin').addEventListener('keydown', function (e) { if (e.key === 'Enter') $('pinBtn').click(); });
+
+  // ---------- form ----------
+  var mode = 'write';
+  function setMode(m) {
+    mode = m;
+    $('modeWrite').classList.toggle('active', m === 'write');
+    $('modeDescribe').classList.toggle('active', m === 'describe');
+    $('writeBox').classList.toggle('hidden', m !== 'write');
+    $('describeBox').classList.toggle('hidden', m !== 'describe');
+  }
+  $('modeWrite').onclick = function () { setMode('write'); };
+  $('modeDescribe').onclick = function () { setMode('describe'); };
+
+  var STYLES = ['Worship ballad, piano, warm vocal', 'Upbeat praise, band, claps', 'Gospel choir, organ, soulful',
+    'Acoustic OPM, guitar, gentle male vocal', 'Pop rock, electric guitars, driving drums', 'Lo-fi, mellow keys, soft beat',
+    'Christmas carol, bells, choir', 'Kids song, cheerful, simple melody'];
+  $('styleChips').innerHTML = STYLES.map(function (s) { return '<button type="button" class="chip">' + esc(s) + '</button>'; }).join('');
+  $('styleChips').onclick = function (e) {
+    if (e.target.classList.contains('chip')) {
+      var cur = $('style').value.trim();
+      $('style').value = cur ? cur + ', ' + e.target.textContent : e.target.textContent;
+    }
+  };
+
+  var TAGS = ['[Intro]', '[Verse]', '[Pre-Chorus]', '[Chorus]', '[Bridge]', '[Instrumental]', '[Outro]'];
+  $('tagChips').innerHTML = TAGS.map(function (t) { return '<button type="button" class="chip tag">' + t + '</button>'; }).join('');
+  $('tagChips').onclick = function (e) {
+    if (!e.target.classList.contains('chip')) return;
+    var ta = $('lyrics'), pos = ta.selectionStart, v = ta.value;
+    var before = v.slice(0, pos), after = v.slice(pos);
+    var ins = (before && !/\n\n$/.test(before) ? (/\n$/.test(before) ? '\n' : '\n\n') : '') + e.target.textContent + '\n';
+    ta.value = before + ins + after; ta.focus();
+    ta.selectionStart = ta.selectionEnd = pos + ins.length;
+  };
+
+  $('instrumental').onchange = function () { $('lyricsWrap').classList.toggle('hidden', this.checked); };
+  $('duration').oninput = function () { $('durLabel').textContent = fmtTime(this.value); };
+
+  var keys = ['<option value="">Auto</option>'];
+  ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'].forEach(function (n) {
+    keys.push('<option>' + n + ' major</option>');
+  });
+  ['A', 'Bb', 'B', 'C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'G#'].forEach(function (n) {
+    keys.push('<option>' + n + ' minor</option>');
+  });
+  $('key').innerHTML = keys.join('');
+
+  function readForm() {
+    return {
+      mode: mode, title: $('title').value, style: $('style').value, lyrics: $('lyrics').value,
+      description: $('description').value, instrumental: $('instrumental').checked,
+      duration: Number($('duration').value), language: $('language').value,
+      versions: Number($('versions').value), bpm: $('bpm').value, key: $('key').value
+    };
+  }
+  function fillForm(s) {
+    setMode(s.mode === 'describe' ? 'describe' : 'write');
+    $('title').value = s.title || '';
+    $('style').value = s.style || '';
+    $('lyrics').value = s.lyrics || '';
+    $('description').value = s.description || '';
+    $('instrumental').checked = !!s.instrumental; $('instrumental').onchange();
+    $('duration').value = s.duration || 150; $('duration').oninput();
+    $('language').value = s.language || 'auto';
+    $('versions').value = String(s.versions || 2);
+    $('bpm').value = s.bpm || '';
+    $('key').value = s.key || '';
+    if (s.bpm || s.key) $('moreBox').open = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  $('makeBtn').onclick = function () {
+    var btn = this; btn.disabled = true; msg($('formMsg'), '', '');
+    call('apiCreate', PIN, readForm()).then(function (song) {
+      msg($('formMsg'), 'ok', '"' + song.title + '" is in the queue.');
+      refresh();
+    }).catch(function (e) {
+      if (/PIN/.test(e.message)) return showGate(e.message);
+      msg($('formMsg'), 'err', e.message);
+    }).then(function () { btn.disabled = false; });
+  };
+
+  // ---------- library ----------
+  var STATE = { songs: [], laptop: {} };
+  var audioCache = {}; // "id:index" -> object URL
+  var players = {};    // "id:index" -> <audio> element, kept between list updates
+  var openLyrics = {};
+
+  function renderLaptop(l) {
+    var on = l && l.online;
+    $('dot').classList.toggle('on', !!on);
+    var text;
+    if (on && l.info && l.info.engine === 'starting') text = 'Laptop is on, song AI is starting';
+    else if (on) text = (l.info && l.info.busy ? 'Laptop is making a song' : 'Laptop is ready');
+    else if (l && l.lastSeen) text = 'Laptop offline (last seen ' + ago(l.lastSeen) + ')';
+    else text = 'Laptop has not connected yet';
+    if (on && l.info && l.info.update) text += ' · laptop update ' + l.info.update + ' is out';
+    $('laptopText').textContent = text;
+  }
+
+  var LABEL = { waiting: 'Waiting', making: 'Making', ready: 'Ready', failed: 'Failed' };
+
+  function renderList() {
+    var q = $('search').value.trim().toLowerCase();
+    var songs = STATE.songs.filter(function (s) {
+      return !q || (s.title + ' ' + s.style + ' ' + s.description + ' ' + s.lyrics).toLowerCase().indexOf(q) >= 0;
+    });
+    if (!STATE.songs.length) {
+      $('list').innerHTML = '<div class="empty">No songs yet. Make your first one on the left.</div>';
+      return;
+    }
+    if (!songs.length) { $('list').innerHTML = '<div class="empty">No songs match your search.</div>'; return; }
+
+    var waitingIds = STATE.songs.filter(function (s) { return s.status === 'waiting'; })
+      .map(function (s) { return s.id; }).reverse();
+
+    $('list').innerHTML = songs.map(function (s) {
+      var desc = s.mode === 'describe' ? s.description : s.style;
+      var meta = [ago(s.created), fmtTime(s.duration)];
+      if (s.instrumental) meta.push('instrumental');
+      if (s.metas && s.metas.bpm) meta.push(s.metas.bpm + ' BPM');
+      if (s.metas && s.metas.keyscale) meta.push(s.metas.keyscale);
+      var body = '';
+      if (s.status === 'waiting') {
+        var pos = waitingIds.indexOf(s.id) + 1;
+        body += '<div class="meta">Number ' + pos + ' in line' + (STATE.laptop.online ? '' : ' (the laptop is off, so it will start when the laptop is back on)') + '.</div>';
+      }
+      if (s.status === 'making') {
+        body += '<div class="meta">' + esc(s.progress || 'Working on it') + '</div><div class="bar"><i></i></div>';
+      }
+      if (s.status === 'failed') body += '<div class="note err">' + esc(s.error || 'Something went wrong.') + '</div>';
+      if (s.status === 'ready') {
+        for (var i = 0; i < s.files; i++) {
+          var k = s.id + ':' + i;
+          body += players[k]
+            ? '<div class="player" data-k="' + esc(k) + '"></div>'
+            : '<div class="actions"><button class="btn small" data-act="play" data-id="' + s.id + '" data-i="' + i + '">▶ Play version ' + (i + 1) + '</button></div>';
+        }
+        if (openLyrics[s.id]) {
+          var shown = s.lyricsUsed || s.lyrics || (s.instrumental ? '(instrumental)' : '');
+          body += '<div class="lyricsbox">' + esc(shown) + (s.captionUsed ? '\n\nStyle used: ' + esc(s.captionUsed) : '') + '</div>';
+        }
+      }
+      var acts = [];
+      if (s.status === 'ready') {
+        for (var j = 0; j < s.files; j++) acts.push('<button class="btn small" data-act="dl" data-id="' + s.id + '" data-i="' + j + '">Download v' + (j + 1) + '</button>');
+        acts.push('<button class="btn small" data-act="lyrics" data-id="' + s.id + '">' + (openLyrics[s.id] ? 'Hide lyrics' : 'Lyrics') + '</button>');
+      }
+      if (s.status === 'failed') acts.push('<button class="btn small" data-act="retry" data-id="' + s.id + '">Try again</button>');
+      acts.push('<button class="btn small" data-act="reuse" data-id="' + s.id + '">Make another like this</button>');
+      if (s.status !== 'making') acts.push('<button class="btn small danger" data-act="delete" data-id="' + s.id + '">Delete</button>');
+
+      return '<div class="song"><div class="cover">' + cover(s.id) + '</div><div>' +
+        '<h3>' + esc(s.title) + '<span class="badge ' + s.status + '">' + (LABEL[s.status] || esc(s.status)) + '</span></h3>' +
+        '<div class="meta">' + esc(meta.join(' · ')) + '</div>' +
+        (desc ? '<div class="styleline">' + esc(desc) + '</div>' : '') + body +
+        '<div class="actions">' + acts.join('') + '</div></div></div>';
+    }).join('');
+    // Put the existing players back, so a song that is playing keeps playing when the list updates.
+    Array.prototype.forEach.call(document.querySelectorAll('.player[data-k]'), function (slot) {
+      var p = players[slot.getAttribute('data-k')];
+      if (p) slot.appendChild(p);
+    });
+  }
+
+  function songById(id) { return STATE.songs.filter(function (s) { return s.id === id; })[0]; }
+
+  function getAudio(id, i) {
+    var k = id + ':' + i;
+    if (audioCache[k]) return Promise.resolve({ url: audioCache[k], name: audioCache[k + ':name'] });
+    return call('apiAudio', PIN, id, i).then(function (a) {
+      var bin = atob(a.b64), bytes = new Uint8Array(bin.length);
+      for (var n = 0; n < bin.length; n++) bytes[n] = bin.charCodeAt(n);
+      var url = URL.createObjectURL(new Blob([bytes], { type: a.mime }));
+      audioCache[k] = url; audioCache[k + ':name'] = a.name;
+      return { url: url, name: a.name };
+    });
+  }
+
+  $('list').onclick = function (e) {
+    var b = e.target.closest('button[data-act]'); if (!b) return;
+    var id = b.getAttribute('data-id'), i = Number(b.getAttribute('data-i') || 0), act = b.getAttribute('data-act');
+    var s = songById(id);
+    if (act === 'play') {
+      b.disabled = true; b.textContent = 'Loading…';
+      getAudio(id, i).then(function (a) {
+        var el = document.createElement('audio');
+        el.controls = true; el.src = a.url;
+        players[id + ':' + i] = el;
+        renderList();
+        el.play().catch(function () { /* the browser may want a second tap */ });
+      }).catch(function (err) { b.disabled = false; b.textContent = 'Could not load: ' + err.message; });
+    } else if (act === 'dl') {
+      b.disabled = true;
+      getAudio(id, i).then(function (a) {
+        var link = document.createElement('a'); link.href = a.url; link.download = a.name;
+        document.body.appendChild(link); link.click(); link.remove();
+      }).catch(function (err) { alert(err.message); }).then(function () { b.disabled = false; });
+    } else if (act === 'lyrics') {
+      openLyrics[id] = !openLyrics[id]; renderList();
+    } else if (act === 'reuse') {
+      fillForm(s);
+    } else if (act === 'retry') {
+      call('apiRetry', PIN, id).then(refresh).catch(function (err) { alert(err.message); });
+    } else if (act === 'delete') {
+      if (!confirm('Delete "' + s.title + '"? Its files go to the Drive trash.')) return;
+      call('apiDelete', PIN, id).then(refresh).catch(function (err) { alert(err.message); });
+    }
+  };
+  $('search').oninput = renderList;
+
+  // ---------- refresh ----------
+  var busy = false, lastSig = '';
+  function refresh() {
+    if (busy) return Promise.resolve();
+    busy = true;
+    return call('apiState', PIN).then(function (st) {
+      var sig = JSON.stringify(st);
+      if (sig === lastSig) return;
+      lastSig = sig;
+      STATE = st; renderLaptop(st.laptop); renderList();
+    }).catch(function (e) {
+      if (/PIN/.test(e.message)) showGate(e.message);
+    }).then(function () { busy = false; });
+  }
+  var timer = null;
+  function startPolling() {
+    if (timer) return;
+    timer = setInterval(function () { if (!document.hidden) refresh(); }, 8000);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) refresh(); });
+  }
+
+  // ---------- start ----------
+  if (PIN) tryPin(PIN).catch(function () { showGate(''); });
+  else showGate('');
+</script>
+</body>
+</html>

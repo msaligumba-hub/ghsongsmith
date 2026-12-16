@@ -1,0 +1,9 @@
+# Your own settings (has your worker key) - never commit
+laptop/songsmith.ini
+songsmith.ini
+*.log
+laptop/backup-*/
+laptop/website-files/
+__pycache__/
+*.pyc
+node_modules/
