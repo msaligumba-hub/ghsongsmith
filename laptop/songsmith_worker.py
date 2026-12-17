@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.2.0"
+VERSION = "2.2.1"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
@@ -192,9 +192,13 @@ def build_request(job, s, use_lm=None):
         length = "%d minute%s" % (minutes, "" if minutes == 1 else "s") if minutes else ""
         if seconds:
             length = (length + " " if length else "") + "%d seconds" % seconds
+        if not instrumental:
+            # ACE-Step treats any description containing "instrumental" or "pure music" as no vocals,
+            # even when the Instrumental box is off, so those words are taken out.
+            query = re.sub(r"(?i)\w*instrumental\w*|pure (music|instrument\w*)", "", query)
+            query = re.sub(r"\s{2,}", " ", query).strip()
         query += ". About " + length + " long."
-        if instrumental:
-            query += " Instrumental, no vocals."
+        query += " Instrumental, no vocals." if instrumental else " With a sung vocal and written lyrics."
         req["sample_query"] = query
         req["thinking"] = True
         req["audio_duration"] = duration

@@ -16,4 +16,11 @@ w.page_asked({"job":None}); assert w.update_available is None and w.update_check
 w.page_asked({"checkUpdate":True}); assert w.update_available=="9.5.0" and w.update_checked
 sw.latest_release=lambda repo: None
 w.page_asked({"checkUpdate":True}); assert w.update_available is None
+# "Just describe it": a description that says "Instrumental" must not silence a song the user wants sung
+class S: steps=8; model=""; use_lm=True
+job={"mode":"describe","description":"Filipino OPM Alternative-Pop Instrumental at 82 BPM. Pure music feel.","duration":150,"versions":1}
+q=sw.build_request(job,S())["sample_query"]
+assert "instrumental" not in q.lower() and "pure music" not in q.lower() and "sung vocal" in q, q
+q=sw.build_request(dict(job,instrumental=True),S())["sample_query"]
+assert "Instrumental, no vocals" in q and "Instrumental at 82" in q, q
 print("LOOP OK")
