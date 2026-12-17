@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.3.0"
+VERSION = "2.4.0"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
@@ -63,7 +63,7 @@ class Settings:
         self.max_minutes = max(2, cp.getint("worker", "max_minutes_per_song", fallback=15))
         self.stall_minutes = max(1, cp.getint("worker", "stall_minutes", fallback=5))
         self.laptop_name = cp.get("worker", "laptop_name", fallback="").strip() or socket.gethostname()
-        self.copy_folder = cp.get("worker", "save_copies_to", fallback="").strip()
+        self.copy_folder = cp.get("worker", "save_copies_to", fallback="").strip() or os.path.join(HERE, "Songs")
         self.check_updates = cp.getboolean("updates", "check_for_updates", fallback=True)
         self.update_repo = cp.get("updates", "github_repo", fallback="").strip() or DEFAULT_UPDATE_REPO
 
@@ -453,18 +453,23 @@ class Worker:
             except Exception:
                 pass
 
-            file_ids = []
+            file_ids, paths, chords = [], [], []
             for i, ref in enumerate(files[:2]):
                 audio = self.ace.download(ref)
                 ext = guess_ext(ref, audio)
-                self.save_copy(title, i, ext, audio)
+                paths.append(self.save_copy(title, i, ext, audio))
+                try:
+                    self.site.call("progress", id=job["id"], text="Working out the chords", info=self.info())
+                except Exception:
+                    pass
+                chords.append(detect_chords(audio, ext, metas.get("bpm"), self.s.ace_dir))
                 file_id = self.upload_with_retry(job["id"], i, ext, audio)
                 file_ids.append(file_id)
 
             self.site.call("complete", id=job["id"], fileIds=file_ids, caption=caption, lyrics=lyrics,
-                           metas=clean_metas(metas), info=self.info())
+                           metas=clean_metas(dict(metas, chords=chords)), info=self.info())
             log.info("Done: \"%s\" in %d:%02d", title, *divmod(int(time.time() - started), 60))
-            self.history.append({"title": title, "status": "ready", "secs": int(time.time() - started), "at": time.time(), "error": ""})
+            self.history.append({"title": title, "status": "ready", "secs": int(time.time() - started), "at": time.time(), "error": "", "paths": [p for p in paths if p]})
         except KeyboardInterrupt:
             log.info("Stopping: putting \"%s\" back in line.", title)
             try:
@@ -533,8 +538,7 @@ class Worker:
         raise RuntimeError("Could not save the song to Google Drive: %s" % last)
 
     def save_copy(self, title, index, ext, audio):
-        if not self.s.copy_folder:
-            return
+        """Keep a copy on the laptop (the app plays these). Returns the path, or '' if it could not be saved."""
         try:
             folder = os.path.expandvars(os.path.expanduser(self.s.copy_folder))
             os.makedirs(folder, exist_ok=True)
@@ -544,8 +548,81 @@ class Worker:
             with open(path, "wb") as f:
                 f.write(audio)
             log.info("Saved a copy: %s", path)
+            return path
         except Exception as e:
             log.warning("Could not save a copy on the laptop: %s", e)
+            return ""
+
+
+# Runs inside ACE-Step's own Python, which already has numpy, scipy and soundfile (so the exe stays small).
+CHORD_SCRIPT = r"""
+import sys, json, math
+import numpy as np, soundfile as sf
+from scipy.signal import resample_poly
+path, bpm = sys.argv[1], float(sys.argv[2] or 100)
+x, sr = sf.read(path, always_2d=True); x = x.mean(1).astype("float32")
+T = 11025; g = math.gcd(int(sr), T); x = resample_poly(x, T // g, int(sr) // g).astype("float32")
+N, HOP = 4096, 1024
+w = np.lib.stride_tricks.sliding_window_view(x, N)[::HOP]
+mag = np.abs(np.fft.rfft(w * np.hanning(N), axis=1))
+f = np.fft.rfftfreq(N, 1.0 / T); sel = (f >= 65) & (f <= 1000)
+pc = np.round(12 * np.log2(f[sel] / 440.0) + 69).astype(int) % 12
+P = np.zeros((sel.sum(), 12)); P[np.arange(sel.sum()), pc] = 1
+chroma = np.sqrt(mag[:, sel] / (mag.max() + 1e-9)) @ P
+seg = max(2, int(round(2 * 60.0 / max(60.0, min(200.0, bpm)) / (HOP / T))))
+n = len(chroma) // seg
+c = chroma[: n * seg].reshape(n, seg, 12).mean(1)
+c = c - c.mean(1, keepdims=True)  # what stands out in each slice, not the overall loudness
+c /= np.linalg.norm(c, axis=1, keepdims=True) + 1e-9
+names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+maj = np.array([1, 0, 0, 0, .8, 0, 0, .9, 0, 0, 0, 0.]); mnr = np.array([1, 0, 0, .8, 0, 0, 0, .9, 0, 0, 0, 0.])
+maj, mnr = maj - maj.mean(), mnr - mnr.mean()
+tpl = np.array([np.roll(maj, k) for k in range(12)] + [np.roll(mnr, k) for k in range(12)])
+tpl /= np.linalg.norm(tpl, axis=1, keepdims=True)
+label = names + [m + "m" for m in names]
+score = c @ tpl.T
+stay = 0.15  # a chord must beat the current one by this much to change
+best = np.zeros((n, 24)); back = np.zeros((n, 24), int)
+best[0] = score[0]
+for i in range(1, n):
+    for s in range(24):
+        keep = best[i - 1, s]; move = best[i - 1].max() - stay
+        back[i, s] = s if keep >= move else int(best[i - 1].argmax())
+        best[i, s] = max(keep, move) + score[i, s]
+path_ = [int(best[-1].argmax())]
+for i in range(n - 1, 0, -1): path_.append(int(back[i, path_[-1]]))
+path_.reverse()
+step = seg * HOP / T; out = []
+for i, s in enumerate(path_):
+    if not out or out[-1][1] != label[s]: out.append([round(i * step, 1), label[s]])
+print(json.dumps(out))
+"""
+
+
+def detect_chords(audio, ext, bpm, acestep_dir):
+    """Estimated chord changes as 'seconds:chord,...', or '' if it cannot be done. Never raises: chords are a bonus."""
+    py = os.path.join(acestep_dir or "", "python_embeded", "python.exe")
+    if not os.path.isfile(py):
+        return ""
+    import tempfile
+    tmp = tempfile.mkdtemp(prefix="songsmith-")
+    try:
+        code, mp3 = os.path.join(tmp, "chords.py"), os.path.join(tmp, "song." + ext)
+        with open(code, "w") as f:
+            f.write(CHORD_SCRIPT)
+        with open(mp3, "wb") as f:
+            f.write(audio)
+        flags = 0x08000000 if os.name == "nt" else 0
+        r = subprocess.run([py, code, mp3, str(bpm or 100)], capture_output=True, text=True, timeout=180, cwd=tmp, creationflags=flags)
+        if r.returncode != 0:
+            raise RuntimeError((r.stderr or "no output").strip().splitlines()[-1])
+        return ",".join("%s:%s" % (t, c) for t, c in json.loads(r.stdout.strip().splitlines()[-1]))[:9000]
+    except Exception as e:
+        log.warning("Could not work out the chords: %s", e)
+        return ""
+    finally:
+        import shutil
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 class Stalled(RuntimeError):
@@ -597,6 +674,9 @@ def clean_metas(m):
         v = m.get(k) if isinstance(m, dict) else None
         if v not in (None, ""):
             out[k] = v if isinstance(v, (int, float)) else str(v)[:80]
+    chords = m.get("chords") if isinstance(m, dict) else None
+    if isinstance(chords, list) and any(chords):
+        out["chords"] = [str(c)[:9000] for c in chords[:2]]
     return out
 
 

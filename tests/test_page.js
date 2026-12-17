@@ -153,6 +153,17 @@ async function until(fn, ms, what) {
   assert.match($('list').textContent, /Every morning Your mercy is new/);
   ok('lyrics box shows the lyrics used');
 
+  // Chords: shown as a chart, tapping one jumps the player there
+  w.eval('STATE.songs.forEach(function (x) { if (/Faithful Every Morning/.test(x.title)) x.metas = Object.assign({}, x.metas, { chords: ["0:C,2.1:Am,4.2:F,6.3:G,8.4:C"] }); }); renderList()');
+  const faithful = () => Array.from(d.querySelectorAll('.song')).find(s => /Faithful Every Morning/.test(s.textContent));
+  faithful().querySelector('button[data-act=chords]').click();
+  assert.deepStrictEqual(Array.from(faithful().querySelectorAll('.chord b')).map(e => e.textContent), ['C', 'Am', 'F', 'G', 'C']);
+  assert.match(faithful().querySelector('.chordbox .main').textContent, /Most used/);
+  faithful().querySelector('.chord[data-t="4.2"]').click();
+  assert.strictEqual(d.querySelector('audio').currentTime, 4.2);
+  ok('chords show as a chart and tapping one seeks the player');
+  assert.ok(faithful().querySelector('button[data-act=lyrics]'), 'lyrics button still there');
+
   // 8. Reuse fills the form
   const s2 = Array.from(d.querySelectorAll('.song')).find(s => /Salamat/.test(s.textContent));
   assert.match(s2.textContent, /AI-written|joyful Tagalog/);

@@ -30,11 +30,12 @@ SITE = "https://ghsongsmith.marksph.art/"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 # One quiet warm-grey ramp, one accent (the site's teal), brass for "waiting on something".
-BG, SURFACE, LINE = "#f5f4f1", "#ffffff", "#dcd9d2"
-INK, INK2, INK3 = "#1d2433", "#565b69", "#737683"
-ACCENT, ACCENT_DOWN, ACCENT_SOFT = "#0f766e", "#0b5d57", "#d6ece8"
-BRASS, BAD = "#a8691b", "#b42318"
-IDLE_BAR = "#dedbd3"
+BG, SURFACE, LINE = "#111214", "#18191b", "#2a2b2d"
+INK, INK2, INK3 = "#ecebe8", "#b4b3ae", "#8c8c88"
+ACCENT, ACCENT_DOWN, ACCENT_SOFT = "#3dbba8", "#2f9a8a", "#173a36"
+BRASS, BAD = "#d9a441", "#f0786b"
+IDLE_BAR = "#2c2d2f"
+RAISED, FIELD = "#202124", "#131416"
 SANS, SEMI, MONO = "Segoe UI", "Segoe UI Semibold", "Consolas"
 
 INI_TEXT = """; GH Songsmith laptop settings (written by the app)
@@ -218,6 +219,13 @@ class App:
             self.root.iconbitmap(sys.executable if sw.FROZEN else os.path.join(HERE, "icon.ico"))
         except Exception:
             pass
+        try:  # dark title bar to match (Windows 10 build 18985 and later)
+            import ctypes
+            self.root.update()
+            hwnd = ctypes.windll.user32.GetParent(self.root.winfo_id())
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(ctypes.c_int(1)), 4)
+        except Exception:
+            pass
         self.logq = queue.Queue()
         self.log_lines = []
         self.worker = None
@@ -267,10 +275,10 @@ class App:
 
     def button(self, parent, text, command, primary=False):
         tk = self.tk
-        base, hover = (ACCENT, ACCENT_DOWN) if primary else (SURFACE, "#f0eee9")
+        base, hover = (INK, "#ffffff") if primary else (SURFACE, RAISED)
         b = tk.Button(parent, text=text, command=command, font=self.font(10, SEMI if primary else SANS), relief="flat", bd=0,
-                      bg=base, fg="#ffffff" if primary else INK, activebackground=hover,
-                      activeforeground="#ffffff" if primary else INK, cursor="hand2", pady=self.px(8),
+                      bg=base, fg=BG if primary else INK, activebackground=hover,
+                      activeforeground=BG if primary else INK, cursor="hand2", pady=self.px(8),
                       highlightthickness=0 if primary else 1, highlightbackground=LINE, highlightcolor=ACCENT)
         b.bind("<Enter>", lambda e: b.configure(bg=hover))
         b.bind("<Leave>", lambda e: b.configure(bg=base))
@@ -395,7 +403,7 @@ class App:
                 break
         for key, name, default in (("url", "Web app address", ""), ("key", "Worker key", ""), ("ace", "ACE-Step folder", ace)):
             self.label(inn, name, 9, INK2).pack(fill="x", pady=(px(8), px(2)))
-            e = tk.Entry(inn, font=self.font(10), relief="flat", bg="#faf9f7", fg=INK, insertbackground=INK,
+            e = tk.Entry(inn, font=self.font(10), relief="flat", bg=FIELD, fg=INK, insertbackground=INK,
                          highlightthickness=1, highlightbackground=LINE, highlightcolor=ACCENT, width=64)
             e.insert(0, default)
             e.pack(fill="x", ipady=px(6))
@@ -479,10 +487,15 @@ class App:
 
     # ---------- buttons ----------
 
+    def play_file(self, path):
+        """Open a finished song in the laptop's own music player."""
+        if os.path.isfile(path):
+            os.startfile(path)
+        else:
+            logging.getLogger("songsmith").warning("That song file is no longer at %s", path)
+
     def open_songs(self):
-        folder = ""
-        if self.worker:
-            folder = os.path.expandvars(os.path.expanduser(self.worker.s.copy_folder or ""))
+        folder = os.path.expandvars(os.path.expanduser(self.worker.s.copy_folder)) if self.worker else ""
         if folder:
             os.makedirs(folder, exist_ok=True)
             os.startfile(folder)
@@ -655,7 +668,7 @@ class App:
         self.update_line.configure(text=self.update_msg)
 
         # recent songs
-        sig = tuple((h["title"], h["status"], h["at"]) for h in w.history[-6:])
+        sig = tuple((h["title"], h["status"], h["at"], tuple(h.get("paths") or ())) for h in w.history[-6:])
         if sig != self.last_sig:
             self.last_sig = sig
             for c in self.rows.winfo_children():
@@ -672,6 +685,11 @@ class App:
                 title = h["title"] if len(h["title"]) <= 44 else h["title"][:43] + "…"
                 self.label(row, title, 10, INK).pack(side="left")
                 self.label(row, ("Ready · %s" % fmt_clock(h["secs"])) if ok else "Failed", 9, INK3 if ok else BAD, MONO if ok else SANS).pack(side="right")
+                if ok and h.get("paths"):
+                    play = self.tk.Button(row, text="Play", command=lambda p=h["paths"][0]: self.play_file(p), font=self.font(9, SEMI),
+                                          relief="flat", bd=0, bg=RAISED, fg=INK, activebackground=ACCENT, activeforeground=BG,
+                                          cursor="hand2", padx=px(12), pady=px(2))
+                    play.pack(side="right", padx=(0, px(12)))
                 if not ok and h["error"]:
                     self.label(self.rows, h["error"], 9, INK3, wraplength=px(480), justify="left").pack(fill="x", padx=(px(18), 0))
 
