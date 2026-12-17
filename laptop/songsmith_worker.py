@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
@@ -410,7 +410,7 @@ class Worker:
                 log.warning(gpu_warning)
             try:
                 entries = self.run_ace(job, started, build_request(job, self.s))
-            except Stalled as e:
+            except (Stalled, LmFailed) as e:
                 # The lyric helper is the usual culprit. For "I have lyrics" songs, try once without it.
                 if job.get("mode") == "describe" or not self.s.use_lm:
                     raise
@@ -475,7 +475,9 @@ class Worker:
                 err = ""
                 for e in entries:
                     err = err or e.get("error") or ""
-                raise RuntimeError("ACE-Step could not make the song. " + (err or str(item.get("progress_text") or ""))[:300])
+                text = "ACE-Step could not make the song. " + (err or str(item.get("progress_text") or ""))[:300]
+                # The lyric helper failing (often "Insufficient KV cache": not enough graphics memory for it) is worth a retry without it.
+                raise (LmFailed if re.search(r"kv cache|llm_inference|5hz lm", text, re.I) else RuntimeError)(text)
             sig = json.dumps([item.get("progress_text"), [(e.get("progress"), e.get("stage")) for e in entries]])
             if sig != seen:
                 seen, moved = sig, time.time()
@@ -520,6 +522,10 @@ class Worker:
 
 
 class Stalled(RuntimeError):
+    pass
+
+
+class LmFailed(RuntimeError):
     pass
 
 
@@ -572,6 +578,8 @@ def friendly_error(e):
     low = text.lower()
     if "out of memory" in low or "cuda oom" in low:
         return "The laptop ran out of graphics memory. Try a shorter song or 1 version."
+    if "kv cache" in low:
+        return "The lyric helper did not fit in the laptop's graphics memory. Use 'I have lyrics' (the worker retries without the helper), or close other apps that use the graphics card."
     if "5hz lm init failed" in low:
         return "The lyric helper (LM) could not start on the laptop. Use 'I have lyrics', or set use_thinking = no in songsmith.ini."
     if isinstance(e, Stalled):

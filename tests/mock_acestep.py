@@ -86,7 +86,11 @@ class H(BaseHTTPRequestHandler):
                 j = jobs[tid]
                 j["polls"] += 1
                 b = j["body"]
-                if "STALLME" in b.get("prompt", "") and b.get("thinking"):
+                if "KVFAIL" in b.get("prompt", "") and b.get("thinking"):
+                    res = [{"file": "", "wave": "", "status": 2, "progress": 0.0, "stage": "failed",
+                            "error": "RuntimeError: Insufficient KV cache to schedule sequence. Free blocks: 2/2"}]
+                    out.append({"task_id": tid, "result": json.dumps(res), "status": 2, "progress_text": ""})
+                elif "STALLME" in b.get("prompt", "") and b.get("thinking"):
                     res = [{"file": "", "wave": "", "status": 0, "progress": 0.0, "stage": "lm_thinking", "error": None}]
                     out.append({"task_id": tid, "result": json.dumps(res), "status": 0, "progress_text": "thinking"})
                 elif j["polls"] < 4:

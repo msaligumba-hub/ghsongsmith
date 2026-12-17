@@ -106,6 +106,12 @@ async function until(fn, ms, what) {
   $('makeBtn').click();
   await until(() => /Stuck helper" is in the queue/.test($('formMsg').textContent), 3000, 'queued 4');
   ok('song 4 (hung lyric helper) queued');
+  $('title').value = 'Small memory';
+  $('style').value = 'KVFAIL choir';
+  $('lyrics').value = '[Verse]\nHow great Thou art';
+  $('makeBtn').click();
+  await until(() => /Small memory" is in the queue/.test($('formMsg').textContent), 3000, 'queued 5');
+  ok('song 5 (lyric helper out of memory) queued');
   assert.ok(!d.querySelector('#list b'), 'title HTML must be escaped');
   ok('song titles are shown as text, not HTML');
 
@@ -113,7 +119,7 @@ async function until(fn, ms, what) {
   await until(async () => {
     await w.eval('lastSig = ""; refresh()');
     const badges = Array.from(d.querySelectorAll('.badge')).map(b => b.textContent);
-    return badges.length === 4 && !badges.some(b => /Waiting|Making/.test(b)) && badges;
+    return badges.length === 5 && !badges.some(b => /Waiting|Making/.test(b)) && badges;
   }, 240000, 'songs finished');
   const badges = Array.from(d.querySelectorAll('.song')).map(s => s.querySelector('h3').textContent);
   ok('statuses: ' + badges.join(' | '));
@@ -121,6 +127,8 @@ async function until(fn, ms, what) {
   assert.ok(badges.some(b => /Salamat Panginoon.*Ready/.test(b)));
   assert.ok(badges.some(b => /FAIL test.*Failed/.test(b)));
   assert.ok(badges.some(b => /Stuck helper.*Ready/.test(b)));
+  assert.ok(badges.some(b => /Small memory.*Ready/.test(b)));
+  ok('a lyric helper that runs out of memory is retried without it');
   ok('a hung lyric helper is retried without it and the song is made');
   assert.match($('list').textContent, /ran out of graphics memory/);
   ok('failed song shows a plain reason');
@@ -164,7 +172,7 @@ async function until(fn, ms, what) {
   s3b.querySelector('button[data-act=delete]').click();
   const s1 = Array.from(d.querySelectorAll('.song')).find(s => /Faithful Every Morning/.test(s.textContent));
   s1.querySelector('button[data-act=delete]').click();
-  await until(async () => { await w.eval('lastSig = ""; refresh()'); return d.querySelectorAll('.song').length === 2; }, 5000, 'deleted');
+  await until(async () => { await w.eval('lastSig = ""; refresh()'); return d.querySelectorAll('.song').length === 3; }, 5000, 'deleted');
   ok('Delete removes songs from the list');
 
   // A laptop that has seen a newer release on GitHub says so on the page.
