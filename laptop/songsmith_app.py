@@ -552,7 +552,11 @@ class App:
         self.stop_worker()
         if self.engine:
             self.engine.stop()
-        subprocess.Popen([sys.executable] + ([] if sw.FROZEN else [os.path.abspath(sys.argv[0])]))
+        # A one-file exe unpacks itself to a temp folder that is deleted when it closes. The new copy must not
+        # inherit the old copy's folder, or it starts with missing files (every web call then fails).
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEIPASS", "_PYI"))}
+        env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        subprocess.Popen([sys.executable] + ([] if sw.FROZEN else [os.path.abspath(sys.argv[0])]), env=env, close_fds=True)
         self.root.destroy()
 
     def keep_changed(self):

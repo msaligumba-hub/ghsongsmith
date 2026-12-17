@@ -1,4 +1,4 @@
-"""
+﻿"""
 GH Songsmith laptop worker.
 
 It runs on the laptop next to ACE-Step (the free song AI). Every few seconds
@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.4.0"
+VERSION = "2.4.1"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
