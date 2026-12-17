@@ -1,4 +1,4 @@
-# GH Songsmith 2.1.0
+# GH Songsmith 2.2.0
 
 Make full songs (vocals and music) from a style and lyrics, or from a short description.
 The songs are made on your own laptop by ACE-Step 1.5 (free, MIT license). A Google Apps
@@ -18,10 +18,11 @@ Start with **SETUP.md**.
 - `laptop/songsmith.example.ini` - settings to copy to songsmith.ini
 - `laptop/Update-Songsmith.bat` - downloads the newest version from `main` and replaces the laptop files
   (never songsmith.ini)
+- `laptop/songsmith_app.py` + `icon.ico` - the laptop app window (tkinter; starts ACE-Step hidden). It is what `GH-Songsmith.exe` runs
 - `dist/GH-Songsmith.exe` + `VERSION` - the built laptop app and the version number laptops compare with.
   `build-exe.bat` rebuilds both (no GitHub release needed)
 - `tests/` - stand-ins used to test without a GPU: `gas_mock.js` runs Code.gs in Node,
-  `run-tests.sh` runs them all, `mock_acestep.py` imitates ACE-Step's REST API (and checks request fields against
+  `run-tests.sh` runs them all, `gui_smoke.py` opens the app window against the stand-ins and saves screenshots (needs `pip install pillow`), `mock_acestep.py` imitates ACE-Step's REST API (and checks request fields against
   ACE-Step's own source), `test_page.js` drives the page in jsdom, `upd_test.py` and `loop_test.py`
   test the update check and installer against a fake GitHub.
 
@@ -48,6 +49,7 @@ Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `song
 
 ## Changes
 
+- 2.2.0: the laptop app has a window (status, a waveform that fills as a song is made, recent songs, update button) and starts ACE-Step without a console window. `Start-Songsmith.bat` and `--console` still run the plain worker.
 - 2.1.0: GH-Songsmith.exe (committed in `dist/`; starts ACE-Step itself and updates itself), a "Check for updates" button on the site, and U in the worker window to check and install.
 - 2.0.0: website is now static (GitHub Pages) and Apps Script is API-only, like GH Scribe. The worker stops a stalled song after 5 minutes (was 20), retries without the lyric helper, and warns when the graphics card has little free memory.
 - 1.1.0: update check, Update-Songsmith.bat, release zip workflow (later replaced by the VERSION file).

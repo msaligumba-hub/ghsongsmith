@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
@@ -236,6 +236,15 @@ def parse_result(item):
     return status, entries
 
 
+def progress_pct(entries):
+    """0..1 from what ACE-Step reports, or None while it reports nothing."""
+    pct = None
+    for e in entries:
+        if isinstance(e.get("progress"), (int, float)) and e["progress"] > 0:
+            pct = e["progress"] if e["progress"] <= 1 else e["progress"] / 100
+    return pct
+
+
 def progress_text(item, entries, started):
     secs = int(time.time() - started)
     pct = None
@@ -269,6 +278,9 @@ class Worker:
         self.gpu = gpu_name()
         self.update_available = None
         self.update_checked = ""
+        self.progress = None   # while a song is made: {"pct": 0..1 or None, "text": "..."}
+        self.history = []      # finished songs this session, newest last
+        self.site_ok = None    # None until the first answer, then True/False
 
     def info(self):
         return {
@@ -387,8 +399,10 @@ class Worker:
                 reply = self.site.call("next", info=self.info())
                 job = reply.get("job")
                 self.page_asked(reply)
+                self.site_ok = True
                 backoff = self.s.poll_seconds
             except Exception as e:
+                self.site_ok = False
                 log.warning("Could not reach the GH Songsmith site: %s", e)
                 self.stop.wait(backoff)
                 backoff = min(backoff * 2, 120)
@@ -441,6 +455,7 @@ class Worker:
             self.site.call("complete", id=job["id"], fileIds=file_ids, caption=caption, lyrics=lyrics,
                            metas=clean_metas(metas), info=self.info())
             log.info("Done: \"%s\" in %d:%02d", title, *divmod(int(time.time() - started), 60))
+            self.history.append({"title": title, "status": "ready", "secs": int(time.time() - started), "at": time.time(), "error": ""})
         except KeyboardInterrupt:
             log.info("Stopping: putting \"%s\" back in line.", title)
             try:
@@ -450,12 +465,14 @@ class Worker:
             raise
         except Exception as e:
             log.error("Failed: \"%s\": %s", title, e)
+            self.history.append({"title": title, "status": "failed", "secs": int(time.time() - started), "at": time.time(), "error": friendly_error(e)})
             try:
                 self.site.call("fail", id=job["id"], error=friendly_error(e), info=self.info())
             except Exception as e2:
                 log.error("Could not tell the site about the failure: %s", e2)
         finally:
             self.current_job = None
+            self.progress = None
 
     def run_ace(self, job, started, request):
         """Send one request to ACE-Step and wait for the finished entries. Raises Stalled if it stops moving."""
@@ -485,6 +502,7 @@ class Worker:
                 raise Stalled("ACE-Step has not moved for %d minutes." % self.s.stall_minutes)
             if time.time() > deadline:
                 raise RuntimeError("It took longer than %d minutes, so it was stopped." % self.s.max_minutes)
+            self.progress = {"pct": progress_pct(entries), "text": progress_text(item, entries, started)}
             if time.time() - last_progress > 10:
                 last_progress = time.time()
                 try:

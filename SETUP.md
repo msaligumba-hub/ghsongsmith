@@ -91,15 +91,21 @@ Do this signed in to the Google account where you want the songs saved.
 - **If you change Code.gs later:** Deploy > Manage deployments > pencil icon > Version: **New version** > Deploy. The address stays the same.
 - **Using the songs:** ACE-Step's MIT license doesn't limit what you do with the songs you make. Don't paste in someone else's copyrighted lyrics. Some platforms (YouTube, Spotify) ask you to say when music is AI-made.
 
-## Using the exe instead of Python (optional)
+## The GH Songsmith app (recommended)
 
-The repo has a ready-made **`GH-Songsmith.exe`** in its **`dist`** folder. Download it and put it in your `C:\GH-Songsmith` folder next to `songsmith.ini` and double-click it instead of `Start-Songsmith.bat`. It does the same job and also starts ACE-Step for you (from `acestep_dir` in `songsmith.ini`). Windows SmartScreen may warn because the exe is not code-signed: click **More info > Run anyway**.
+The repo has a ready-made **`GH-Songsmith.exe`** in its **`dist`** folder. It is the laptop side as a normal window: what the laptop is making right now (with a waveform that fills as the song comes together), recent songs, and the website, song AI and graphics card status. It starts ACE-Step quietly in the background, so there are no black windows.
+
+1. Download it and put it in a folder such as `C:\GH-Songsmith`.
+2. Double-click it. The first time, it asks for your **Web app address** and **Worker key** (from step 3) and the ACE-Step folder, and writes `songsmith.ini` for you.
+3. Leave the window open while you want songs made. **Pause** stops taking songs (a song in progress goes back in line). Closing the window also stops ACE-Step.
+
+Buttons: **Check for updates** (installs and restarts), **Open the website**, **Songs folder**, **Settings** (opens `songsmith.ini` in Notepad). **Show activity** at the bottom shows the log. Windows SmartScreen may warn because the exe is not code-signed: click **More info > Run anyway**.
 
 ## Updates
 
 The worker looks on GitHub once a day for a newer GH Songsmith (the `VERSION` file on the main branch). When there is one, the worker window says **Update available** and the page shows **laptop update X is out** next to the laptop status.
 
-**Check now:** on the website, press **Check for updates** (top right). In the laptop window, press **U**: it checks and installs a newer version. With the exe, run `GH-Songsmith.exe --update` or press U; it replaces itself and keeps the old one in a `backup-<version>` folder.
+**Check now:** on the website, press **Check for updates** (top right). In the app, press **Check for updates**: it installs a newer version and restarts, keeping the old one in a `backup-<version>` folder. The Python version (`Start-Songsmith.bat`) checks with the U key.
 
 To update with the .bat (Python) version:
 
