@@ -1,2 +1,2 @@
-// Paste your Apps Script web app address (ends in /exec) between the quotes.
-window.SONGSMITH_API = 'PASTE-YOUR-WEB-APP-URL-HERE';
+// Your Apps Script web app address (ends in /exec).
+window.SONGSMITH_API = 'https://script.google.com/macros/s/AKfycbwU4LYciWoHwTf_qV8C_wsp3Z84P_NCBBKD1dWnsARaTTxUu7BbKQGT4mkc6fPoEvQb/exec';
