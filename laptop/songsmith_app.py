@@ -556,7 +556,11 @@ class App:
         # inherit the old copy's folder, or it starts with missing files (every web call then fails).
         env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEIPASS", "_PYI"))}
         env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
-        subprocess.Popen([sys.executable] + ([] if sw.FROZEN else [os.path.abspath(sys.argv[0])]), env=env, close_fds=True)
+        # Start it a few seconds from now, from a separate process, so this copy has fully closed (and deleted its
+        # temp folder) first. Starting it right away left the old folder in use: "Failed to remove temporary directory".
+        cmd = [sys.executable] + ([] if sw.FROZEN else [os.path.abspath(sys.argv[0])])
+        subprocess.Popen('ping -n 4 127.0.0.1 >nul & start "" ' + subprocess.list2cmdline(cmd), shell=True, env=env, close_fds=True,
+                         creationflags=NO_WINDOW | 0x00000008)  # DETACHED_PROCESS
         self.root.destroy()
 
     def keep_changed(self):
