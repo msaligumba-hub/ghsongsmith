@@ -1,6 +1,7 @@
 """Tray icon with a status dot, and "start with Windows". The tray needs pystray + Pillow; without them the app still works."""
 import queue
 import sys
+import time
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_NAME = "GH Songsmith"
@@ -48,6 +49,10 @@ class Tray:
                      Menu.SEPARATOR,
                      Item("Quit", lambda i, it: self.events.put("quit"))))
             self.icon.run_detached()
+            for _ in range(60):          # stopping an icon that is not up yet leaves its thread running forever
+                if self.icon.visible:
+                    break
+                time.sleep(0.05)
             return True
         except Exception:
             self.icon = None

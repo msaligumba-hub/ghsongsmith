@@ -7,7 +7,7 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repo
 OUT = os.path.join(R, "build"); os.makedirs(OUT, exist_ok=True)  # screenshots land here
 T = tempfile.mkdtemp()
 key_file = os.path.join(T, "key")
-env = dict(os.environ, KEY_FILE=key_file, SONGSMITH_TEST_SITE="1", SONGSMITH_LOCK_PORT="47899", SONGSMITH_CONFIG=os.path.join(T, "songsmith.ini"))
+env = dict(os.environ, KEY_FILE=key_file, SONGSMITH_TEST_SITE="1", SONGSMITH_LOCK_PORT="47899", SONGSMITH_WINDOW_TITLE="GH Songsmith TEST", SONGSMITH_CONFIG=os.path.join(T, "songsmith.ini"))
 procs = []
 def sp(*a, **k): p = subprocess.Popen(*a, **k); procs.append(p); return p
 try:
@@ -21,7 +21,7 @@ try:
     app = sp([sys.executable, os.path.join(R, "laptop", "songsmith_app.py")], env=env)
     time.sleep(4)
     def shot(name):
-        hwnd = ctypes.windll.user32.FindWindowW(None, "GH Songsmith")
+        hwnd = ctypes.windll.user32.FindWindowW(None, "GH Songsmith TEST")
         ctypes.windll.user32.SetForegroundWindow(hwnd)
         time.sleep(0.4)
         r = ctypes.wintypes.RECT() if hasattr(ctypes, "wintypes") else None

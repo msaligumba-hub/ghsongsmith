@@ -212,7 +212,7 @@ class App:
             pass
         self.root = tk.Tk()
         self.f = self.root.winfo_fpixels("1i") / 96.0
-        self.root.title("GH Songsmith")
+        self.root.title(os.environ.get("SONGSMITH_WINDOW_TITLE") or "GH Songsmith")  # the override is for tests
         self.root.configure(bg=BG)
         self.root.geometry("%dx%d" % (self.px(940), self.px(640)))
         self.root.minsize(self.px(820), self.px(560))
@@ -824,6 +824,8 @@ def main():
             pass
         return
     App().run(lock)
+    logging.shutdown()
+    os._exit(0)   # never linger because of a background thread (tray icon, workers)
 
 
 if __name__ == "__main__":

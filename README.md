@@ -1,4 +1,4 @@
-# GH Songsmith 2.5.0
+# GH Songsmith 2.5.1
 
 Make full songs (vocals and music) from a style and lyrics, or from a short description.
 The songs are made on your own laptop by ACE-Step 1.5 (free, MIT license). A Google Apps
