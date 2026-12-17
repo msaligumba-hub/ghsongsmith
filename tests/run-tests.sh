@@ -8,6 +8,7 @@ curl -sL -o "$T/models.py" https://raw.githubusercontent.com/ACE-Step/ACE-Step-1
 test "$(tr -d "\r\n " < VERSION)" = "$(grep -oP '^VERSION = "\K[^"]+' laptop/songsmith_worker.py)" || { echo "VERSION file does not match the worker"; exit 1; }
 cp -r laptop "$T/laptop" && echo "[site]" > "$T/laptop/songsmith.ini"
 python tests/loop_test.py "$T/laptop"
+python tests/engine_test.py
 python tests/upd_test.py "$T/laptop"  # last: it overwrites the copy
 node tests/gas_mock.js apps-script/Code.gs 18080 4321 & P1=$!
 python tests/mock_acestep.py "$T/models.py" 18001 "$T" & P2=$!

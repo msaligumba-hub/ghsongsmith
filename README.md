@@ -1,4 +1,4 @@
-# GH Songsmith 2.2.0
+# GH Songsmith 2.3.0
 
 Make full songs (vocals and music) from a style and lyrics, or from a short description.
 The songs are made on your own laptop by ACE-Step 1.5 (free, MIT license). A Google Apps
@@ -49,6 +49,7 @@ Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `song
 
 ## Changes
 
+- 2.3.0: the song AI is never started twice (a second copy during a slow load made everything slower and was left running after closing); leftovers of an earlier run are waited for and stopped. New option to keep the song AI loaded when the window closes (`keep_acestep_running`, also a checkbox in the app). ACE-Step's output goes to a file, so it survives the app closing. The window shows how long loading has taken.
 - Code.gs (no version bump, paste and redeploy): idle polls no longer take the queue lock, and updates read and write one row instead of the whole sheet, so a slow Google call can no longer block everyone with "lock timeout" errors.
 - 2.2.0: the laptop app has a window (status, a waveform that fills as a song is made, recent songs, update button) and starts ACE-Step without a console window. `Start-Songsmith.bat` and `--console` still run the plain worker.
 - 2.1.0: GH-Songsmith.exe (committed in `dist/`; starts ACE-Step itself and updates itself), a "Check for updates" button on the site, and U in the worker window to check and install.

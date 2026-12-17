@@ -50,6 +50,7 @@ inference_steps = 8
 model =
 acestep_dir = {ace}
 start_acestep = yes
+keep_acestep_running = no
 
 [worker]
 poll_seconds = 5
@@ -80,12 +81,26 @@ class QueueHandler(logging.Handler):
         self.q.put((record.created, record.levelno, record.getMessage()))
 
 
+def set_ini(key, value):
+    """Change one line of songsmith.ini, or add it under [acestep]."""
+    import re
+    text = open(INI, encoding="utf-8").read()
+    if re.search(r"^%s\s*=" % key, text, re.M):
+        text = re.sub(r"^%s\s*=.*$" % key, lambda m: "%s = %s" % (key, value), text, flags=re.M)
+    else:
+        text = text.replace("[acestep]", "[acestep]\n%s = %s" % (key, value), 1)
+    with open(INI, "w", encoding="utf-8") as f:
+        f.write(text)
+
+
 class Engine:
-    """ACE-Step, started in the background without a window and stopped when the app closes."""
+    """ACE-Step, started in the background without a window. Never started twice, and stopped when the app closes
+    (unless the user chose to keep it loaded, which makes the next start instant)."""
 
     def __init__(self, settings):
         self.s = settings
         self.proc = None
+        self.adopted = []   # leftovers of an earlier run of this app that we wait for and stop later
         self.error = ""
         self.port = int(urllib.parse.urlparse(settings.ace_url).port or 8001)
 
@@ -96,38 +111,72 @@ class Engine:
         except OSError:
             return False
 
+    def find_running(self):
+        """[(pid, parent_alive)] for ACE-Step servers already running from this folder."""
+        d = self.s.ace_dir.replace("'", "''")
+        ps = ("Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | "
+              "Where-Object { $_.CommandLine -like '*%s*api_server.py*' } | "
+              "ForEach-Object { '{0},{1}' -f $_.ProcessId, [bool](Get-Process -Id $_.ParentProcessId -ErrorAction SilentlyContinue) }" % d)
+        try:
+            out = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, timeout=30,
+                                 creationflags=NO_WINDOW).stdout
+        except Exception:
+            return []
+        found = []
+        for line in out.split():
+            pid, _, alive = line.partition(",")
+            if pid.isdigit():
+                found.append((int(pid), alive.strip().lower() == "true"))
+        return found
+
     def start(self):
+        log = logging.getLogger("songsmith")
         if not self.s.start_ace or self.listening():
+            return
+        if self.proc and self.proc.poll() is None:
+            return  # ours, still loading
+        running = self.find_running()
+        if running:
+            # Already loading (earlier run, or one the user started by hand): wait for it instead of starting a second one.
+            self.adopted = [pid for pid, parent_alive in running if not parent_alive]
+            log.info("The song AI is already loading. Waiting for it.")
             return
         d = self.s.ace_dir
         py = os.path.join(d, "python_embeded", "python.exe")
         script = os.path.join(d, "acestep", "api_server.py")
         if os.path.isfile(py) and os.path.isfile(script):
             env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
+            path = os.path.join(HERE, "acestep.log")
+            out = open(path, "wb")  # a file, not a pipe: the song AI keeps running if this app closes
             self.proc = subprocess.Popen([py, "-u", script, "--host", "127.0.0.1", "--port", str(self.port)], cwd=d, env=env,
-                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
-            threading.Thread(target=self._pump, daemon=True).start()
-            logging.getLogger("songsmith").info("Starting the song AI (ACE-Step). The first start can take a few minutes.")
+                                         stdout=out, stderr=subprocess.STDOUT, creationflags=NO_WINDOW)
+            out.close()
+            threading.Thread(target=self._tail, args=(path,), daemon=True).start()
+            log.info("Starting the song AI (ACE-Step). This usually takes about a minute.")
         elif os.path.isfile(os.path.join(d, "start_api_server.bat")):
             # An install without the embedded Python needs its own console.
             subprocess.Popen('start "ACE-Step song AI - keep this open" /D "%s" cmd /c start_api_server.bat' % d, shell=True)
         else:
             self.error = "Could not find ACE-Step in %s" % d
-            logging.getLogger("songsmith").warning("%s. Set the ACE-Step folder in Settings.", self.error)
+            log.warning("%s. Set the ACE-Step folder in Settings.", self.error)
 
-    def _pump(self):
-        path = os.path.join(HERE, "acestep.log")
-        with open(path, "w", encoding="utf-8", errors="replace") as f:
-            for raw in self.proc.stdout:
-                line = raw.decode("utf-8", "replace").rstrip()
-                f.write(line + "\n")
-                f.flush()
+    def _tail(self, path):
+        """Pass ACE-Step's error lines to the activity log while it runs."""
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            while self.proc and self.proc.poll() is None:
+                line = f.readline()
+                if not line:
+                    time.sleep(0.5)
+                    continue
                 if " | ERROR " in line and "Traceback" not in line:
-                    logging.getLogger("songsmith").warning("Song AI: %s", line.split(" | ", 2)[-1][:200])
+                    logging.getLogger("songsmith").warning("Song AI: %s", line.rstrip().split(" | ", 2)[-1][:200])
 
     def stop(self):
-        if self.proc and self.proc.poll() is None:
-            subprocess.run(["taskkill", "/PID", str(self.proc.pid), "/T", "/F"], creationflags=NO_WINDOW, capture_output=True)
+        if self.s.keep_ace:
+            return
+        pids = ([self.proc.pid] if self.proc and self.proc.poll() is None else []) + self.adopted
+        for pid in pids:
+            subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], creationflags=NO_WINDOW, capture_output=True)
 
 
 def gpu_status():
@@ -182,6 +231,7 @@ class App:
         self.wave_title = None
         self.wave = []
         self.show_log = False
+        self.started_at = time.time()
         lg = logging.getLogger("songsmith")
         lg.setLevel(logging.INFO)
         lg.addHandler(QueueHandler(self.logq))
@@ -250,6 +300,11 @@ class App:
         self.log_btn = tk.Button(foot, text="Show activity", command=self.toggle_log, font=self.font(9), relief="flat", bd=0,
                                  bg=BG, fg=INK2, activebackground=BG, activeforeground=INK, cursor="hand2")
         self.log_btn.pack(side="left")
+        self.keep_var = tk.BooleanVar(value=False)
+        self.keep_box = tk.Checkbutton(foot, text="Keep the song AI loaded when I close this window (faster next start, uses graphics memory)",
+                                       variable=self.keep_var, command=self.keep_changed, font=self.font(9), bg=BG, fg=INK2,
+                                       activebackground=BG, activeforeground=INK, selectcolor=SURFACE, relief="flat", bd=0, cursor="hand2")
+        self.keep_box.pack(side="right")
         self.log_box = tk.Text(self.root, height=9, font=(MONO, 9), bg=SURFACE, fg=INK2, relief="flat", wrap="word",
                                highlightbackground=LINE, highlightthickness=1, padx=px(10), pady=px(8), state="disabled")
         self.log_box.tag_configure("warn", foreground=BAD)
@@ -374,8 +429,10 @@ class App:
         self.build_main()
         self.engine = self.engine or Engine(settings)
         self.engine.s = settings
+        self.keep_var.set(settings.keep_ace)
         threading.Thread(target=self.engine.start, daemon=True).start()
         self.worker = sw.Worker(settings)
+        self.started_at = time.time()
         self.paused = False
 
         def run():
@@ -485,6 +542,13 @@ class App:
         subprocess.Popen([sys.executable] + ([] if sw.FROZEN else [os.path.abspath(sys.argv[0])]))
         self.root.destroy()
 
+    def keep_changed(self):
+        keep = self.keep_var.get()
+        if os.path.exists(INI):
+            set_ini("keep_acestep_running", "yes" if keep else "no")
+        if self.engine:
+            self.engine.s.keep_ace = keep
+
     def toggle_log(self):
         self.show_log = not self.show_log
         if self.show_log:
@@ -566,7 +630,7 @@ class App:
                 self.now_sub.configure(text="New songs wait in line until you resume.")
             elif not engine_ready:
                 self.now_title.configure(text="Starting the song AI")
-                self.now_sub.configure(text="The first start after a restart takes a few minutes.")
+                self.now_sub.configure(text="Loading the models, %s so far. This usually takes about a minute." % fmt_clock(time.time() - self.started_at))
             else:
                 self.now_title.configure(text="Waiting for songs")
                 self.now_sub.configure(text="Songs added on the website start here by themselves.")

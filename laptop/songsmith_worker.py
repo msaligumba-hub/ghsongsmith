@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.2.2"
+VERSION = "2.3.0"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
@@ -58,6 +58,7 @@ class Settings:
         self.model = cp.get("acestep", "model", fallback="").strip()
         self.ace_dir = cp.get("acestep", "acestep_dir", fallback=r"C:\ACE-Step-1.5").strip()
         self.start_ace = cp.getboolean("acestep", "start_acestep", fallback=True)
+        self.keep_ace = cp.getboolean("acestep", "keep_acestep_running", fallback=False)
         self.poll_seconds = max(2, cp.getint("worker", "poll_seconds", fallback=5))
         self.max_minutes = max(2, cp.getint("worker", "max_minutes_per_song", fallback=15))
         self.stall_minutes = max(1, cp.getint("worker", "stall_minutes", fallback=5))
