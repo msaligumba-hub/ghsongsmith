@@ -179,6 +179,13 @@ function apiRetry(pin, id) {
   }));
 }
 
+/** Called by the page: ask the laptop to look for a new version right now (it hears about it within seconds). */
+function apiCheckUpdate(pin) {
+  checkPin_(pin);
+  PropertiesService.getScriptProperties().setProperty('CHECK_UPDATE', '1');
+  return { ok: true };
+}
+
 /** Called by the page: the MP3 of one version, as base64, so it can play without sharing the file. */
 function apiAudio(pin, id, index) {
   checkPin_(pin);
@@ -225,6 +232,7 @@ function pageAction_(body) {
     case 'delete': return apiDelete(body.pin, a[0]);
     case 'retry': return apiRetry(body.pin, a[0]);
     case 'audio': return apiAudio(body.pin, a[0], a[1]);
+    case 'checkupdate': return apiCheckUpdate(body.pin);
     default: throw new Error('Unknown action');
   }
 }
@@ -233,10 +241,10 @@ function workerAction_(body) {
   switch (body.action) {
     case 'heartbeat':
       saveHeartbeat_(body.info);
-      return {};
+      return { checkUpdate: takeCheckUpdate_() };
     case 'next':
       saveHeartbeat_(body.info);
-      return { job: claimNext_() };
+      return { job: claimNext_(), checkUpdate: takeCheckUpdate_() };
     case 'progress':
       updateSong_(body.id, function (song) {
         if (song.status !== 'making') return song;
@@ -322,6 +330,14 @@ function saveUpload_(body) {
   return file.getId();
 }
 
+/** True once after the page asked for an update check. */
+function takeCheckUpdate_() {
+  const props = PropertiesService.getScriptProperties();
+  const asked = props.getProperty('CHECK_UPDATE') === '1';
+  if (asked) props.deleteProperty('CHECK_UPDATE');
+  return asked;
+}
+
 function saveHeartbeat_(info) {
   const data = { at: new Date().toISOString(), info: sanitizeInfo_(info) };
   PropertiesService.getScriptProperties().setProperty('LAPTOP', JSON.stringify(data));
@@ -335,7 +351,8 @@ function sanitizeInfo_(info) {
     engine: String(info.engine || '').slice(0, 40),
     busy: !!info.busy,
     version: String(info.version || '').slice(0, 20),
-    update: String(info.update || '').slice(0, 20)
+    update: String(info.update || '').slice(0, 20),
+    checked: String(info.checked || '').slice(0, 30)
   };
 }
 

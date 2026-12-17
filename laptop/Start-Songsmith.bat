@@ -44,6 +44,8 @@ if not defined PY set "PY=python"
 echo Starting the GH Songsmith worker. Keep this window open while you want songs made.
 echo Press Ctrl+C to stop.
 echo.
+REM This file already started ACE-Step, so the worker must not start a second one.
+set "SONGSMITH_ENGINE_STARTED=1"
 "%PY%" "%~dp0songsmith_worker.py"
 echo.
 pause

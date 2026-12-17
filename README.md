@@ -1,4 +1,4 @@
-# GH Songsmith 2.0.0
+# GH Songsmith 2.1.0
 
 Make full songs (vocals and music) from a style and lyrics, or from a short description.
 The songs are made on your own laptop by ACE-Step 1.5 (free, MIT license). A Google Apps
@@ -48,6 +48,7 @@ Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `song
 
 ## Changes
 
+- 2.1.0: GH-Songsmith.exe (built by the release workflow; starts ACE-Step itself and updates itself), a "Check for updates" button on the site, and U in the worker window to check and install.
 - 2.0.0: website is now static (GitHub Pages) and Apps Script is API-only, like GH Scribe. The worker stops a stalled song after 5 minutes (was 20), retries without the lyric helper, and warns when the graphics card has little free memory.
 - 1.1.0: update check, Update-Songsmith.bat, release zip workflow.
 - 1.0.0: first version.

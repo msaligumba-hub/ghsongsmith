@@ -176,6 +176,12 @@ async function until(fn, ms, what) {
   }, 15000, 'update notice');
   ok('update notice shows: ' + $('laptopText').textContent);
 
+  // "Check for updates" tells the laptop (through the next worker reply) to look on GitHub.
+  $('updBtn').click();
+  assert.match($('laptopText').textContent, /Asking the laptop/);
+  await until(async () => !('CHECK_UPDATE' in (await (await fetch(BASE + '/debug')).json()).props), 15000, 'worker took the check request');
+  ok('Check for updates reaches the laptop');
+
   console.log(results.join('\n'));
   console.log('ALL PAGE TESTS PASSED');
   process.exit(0);

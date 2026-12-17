@@ -28,8 +28,9 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.0.0"
-HERE = os.path.dirname(os.path.abspath(__file__))
+VERSION = "2.1.0"
+FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
+HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for new releases ("owner/name").
 DEFAULT_UPDATE_REPO = "msaligumba-hub/ghsongsmith"
 
@@ -55,6 +56,8 @@ class Settings:
         self.use_lm = cp.getboolean("acestep", "use_thinking", fallback=True)
         self.steps = cp.getint("acestep", "inference_steps", fallback=8)
         self.model = cp.get("acestep", "model", fallback="").strip()
+        self.ace_dir = cp.get("acestep", "acestep_dir", fallback=r"C:\ACE-Step-1.5").strip()
+        self.start_ace = cp.getboolean("acestep", "start_acestep", fallback=True)
         self.poll_seconds = max(2, cp.getint("worker", "poll_seconds", fallback=5))
         self.max_minutes = max(2, cp.getint("worker", "max_minutes_per_song", fallback=15))
         self.stall_minutes = max(1, cp.getint("worker", "stall_minutes", fallback=5))
@@ -265,6 +268,7 @@ class Worker:
         self.stop = threading.Event()
         self.gpu = gpu_name()
         self.update_available = None
+        self.update_checked = ""
 
     def info(self):
         return {
@@ -274,13 +278,63 @@ class Worker:
             "busy": self.current_job is not None,
             "version": VERSION,
             "update": self.update_available or "",
+            "checked": self.update_checked,
         }
+
+    def check_now(self):
+        """Look on GitHub for a newer release right now. Returns the release if it is newer, else None."""
+        latest = latest_release(self.s.update_repo)
+        self.update_checked = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        if latest and version_tuple(latest["version"]) > version_tuple(VERSION):
+            if self.update_available != latest["version"]:
+                log.info("*** Update available: GH Songsmith %s (you have %s). "
+                         "Press U here to install it, or double-click Update-Songsmith.bat. ***", latest["version"], VERSION)
+            self.update_available = latest["version"]
+            return latest
+        self.update_available = None
+        return None
+
+    def key_loop(self):
+        """Press U in the worker window to check for updates (and install one) right away."""
+        import msvcrt
+        while not self.stop.is_set():
+            if msvcrt.kbhit() and msvcrt.getwch().lower() == "u":
+                if self.current_job:
+                    log.info("A song is being made. Press U again when it is done.")
+                    continue
+                try:
+                    log.info("Checking for updates...")
+                    if self.check_now():
+                        if install_update(os.path.join(HERE, "songsmith.ini")) == 0:
+                            log.info("Close this window and start GH Songsmith again to use the new version.")
+                    else:
+                        log.info("You have the newest version (%s).", VERSION)
+                except Exception as e:
+                    log.warning("Update check failed: %s", e)
+            self.stop.wait(0.3)
+
+    def start_engine(self):
+        """Start ACE-Step in its own window if it is not running (the exe has no .bat to do it)."""
+        if os.name != "nt" or not self.s.start_ace or os.environ.get("SONGSMITH_ENGINE_STARTED"):
+            return
+        bat = os.path.join(self.s.ace_dir, "start_api_server.bat")
+        port = int(urllib.parse.urlparse(self.s.ace_url).port or 8001)
+        try:
+            socket.create_connection(("127.0.0.1", port), 1).close()
+            return  # something already listens there: ACE-Step is running or starting
+        except OSError:
+            pass
+        if not os.path.isfile(bat):
+            log.warning("Could not find ACE-Step in %s. Set acestep_dir in songsmith.ini, or start ACE-Step yourself.", self.s.ace_dir)
+            return
+        log.info("Starting ACE-Step in a second window...")
+        subprocess.Popen('start "ACE-Step song AI - keep this open" /D "%s" cmd /c start_api_server.bat' % self.s.ace_dir, shell=True)
 
     # A small thread tells the site "I'm here" every 30 seconds, also while a song is being made.
     def heartbeat_loop(self):
         while not self.stop.wait(30):
             try:
-                self.site.call("heartbeat", timeout=30, info=self.info())
+                self.page_asked(self.site.call("heartbeat", timeout=30, info=self.info()))
             except Exception as e:
                 log.debug("Heartbeat failed: %s", e)
 
@@ -288,25 +342,28 @@ class Worker:
     def update_loop(self):
         while True:
             try:
-                latest = latest_release(self.s.update_repo)
-                if latest and version_tuple(latest["version"]) > version_tuple(VERSION):
-                    if self.update_available != latest["version"]:
-                        log.info("*** Update available: GH Songsmith %s (you have %s). "
-                                 "Close this window and double-click Update-Songsmith.bat. ***",
-                                 latest["version"], VERSION)
-                    self.update_available = latest["version"]
-                else:
-                    self.update_available = None
+                self.check_now()
             except Exception as e:
                 log.debug("Update check failed: %s", e)
             if self.stop.wait(24 * 3600):
                 return
 
+    def page_asked(self, reply):
+        """The website's "Check for updates" button sets checkUpdate on the next reply."""
+        if reply.get("checkUpdate"):
+            try:
+                self.check_now()
+            except Exception as e:
+                log.debug("Update check failed: %s", e)
+
     def run(self):
         threading.Thread(target=self.heartbeat_loop, daemon=True).start()
         if self.s.check_updates:
             threading.Thread(target=self.update_loop, daemon=True).start()
-        log.info("GH Songsmith worker %s started on %s", VERSION, self.s.laptop_name)
+        if os.name == "nt" and sys.stdin and sys.stdin.isatty():
+            threading.Thread(target=self.key_loop, daemon=True).start()
+        log.info("GH Songsmith worker %s started on %s. Press U in this window to check for updates.", VERSION, self.s.laptop_name)
+        self.start_engine()
         log.info("Waiting for ACE-Step at %s ...", self.s.ace_url)
         warned = False
         backoff = self.s.poll_seconds
@@ -327,7 +384,9 @@ class Worker:
                 warned = False
             self.engine_state = "ready"
             try:
-                job = self.site.call("next", info=self.info()).get("job")
+                reply = self.site.call("next", info=self.info())
+                job = reply.get("job")
+                self.page_asked(reply)
                 backoff = self.s.poll_seconds
             except Exception as e:
                 log.warning("Could not reach the GH Songsmith site: %s", e)
@@ -545,18 +604,39 @@ def latest_release(repo):
     tag = str(r.get("tag_name") or "")
     if not re.match(r"^v?\d+\.\d+(\.\d+)?$", tag):
         return None
-    zip_url = ""
+    zip_url = exe_url = ""
     for a in r.get("assets") or []:
         name = str(a.get("name") or "")
         url = str(a.get("browser_download_url") or "")
         if name.lower().startswith("gh-songsmith") and name.lower().endswith(".zip") and url.startswith("https://github.com/"):
             zip_url = url
-            break
-    return {"version": tag.lstrip("v"), "zip_url": zip_url, "page": "https://github.com/%s/releases/latest" % repo}
+        if name.lower() == "gh-songsmith.exe" and url.startswith("https://github.com/"):
+            exe_url = url
+    return {"version": tag.lstrip("v"), "zip_url": zip_url, "exe_url": exe_url, "page": "https://github.com/%s/releases/latest" % repo}
 
 
 # Files in the laptop folder that an update may replace. songsmith.ini is never touched.
 UPDATABLE = ("songsmith_worker.py", "Start-Songsmith.bat", "Update-Songsmith.bat", "songsmith.example.ini")
+
+
+def install_exe_update(latest):
+    """Replace GH-Songsmith.exe with the newest one. A running exe can be renamed, so the old one is moved aside first."""
+    if not latest.get("exe_url"):
+        print("Version %s is out, but GH-Songsmith.exe isn't attached yet. Try again in a few minutes,\nor download it from %s" % (latest["version"], latest["page"]))
+        return 1
+    print("Downloading GH Songsmith %s..." % latest["version"])
+    data = http_bytes(latest["exe_url"], timeout=300)
+    if data[:2] != b"MZ":
+        print("That download isn't a program file. Nothing was changed.")
+        return 1
+    exe = sys.executable
+    backup = os.path.join(HERE, "backup-" + VERSION)
+    os.makedirs(backup, exist_ok=True)
+    os.replace(exe, os.path.join(backup, os.path.basename(exe)))
+    with open(exe, "wb") as f:
+        f.write(data)
+    print("Done. GH Songsmith is now version %s (the old one is in %s). Start it again." % (latest["version"], backup))
+    return 0
 
 
 def install_update(settings_path):
@@ -579,6 +659,8 @@ def install_update(settings_path):
     if version_tuple(latest["version"]) <= version_tuple(VERSION):
         print("You already have the newest version (%s)." % VERSION)
         return 0
+    if FROZEN:
+        return install_exe_update(latest)
     if not latest["zip_url"]:
         print("Version %s is out, but its zip file isn't attached yet. Try again in a few minutes," % latest["version"])
         print("or download it yourself from " + latest["page"])
@@ -647,10 +729,19 @@ def setup_logging():
 
 def main():
     config = os.environ.get("SONGSMITH_CONFIG") or os.path.join(HERE, "songsmith.ini")
+    if "--version" in sys.argv:
+        print(VERSION)
+        return
     if "--update" in sys.argv:
         sys.exit(install_update(config))
     setup_logging()
-    worker = Worker(Settings(config))
+    try:
+        worker = Worker(Settings(config))
+    except SystemExit as e:
+        print(e)
+        if FROZEN:  # a double-clicked exe would close the window before it can be read
+            input("Press Enter to close this window.")
+        raise SystemExit(1)
 
     def on_signal(signum, frame):
         worker.stop.set()

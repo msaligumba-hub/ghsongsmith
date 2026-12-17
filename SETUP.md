@@ -91,11 +91,17 @@ Do this signed in to the Google account where you want the songs saved.
 - **If you change Code.gs later:** Deploy > Manage deployments > pencil icon > Version: **New version** > Deploy. The address stays the same.
 - **Using the songs:** ACE-Step's MIT license doesn't limit what you do with the songs you make. Don't paste in someone else's copyrighted lyrics. Some platforms (YouTube, Spotify) ask you to say when music is AI-made.
 
+## Using the exe instead of Python (optional)
+
+Each release also has a **`GH-Songsmith.exe`** (on the repo's Releases page). Put it in your `C:\GH-Songsmith` folder next to `songsmith.ini` and double-click it instead of `Start-Songsmith.bat`. It does the same job and also starts ACE-Step for you (from `acestep_dir` in `songsmith.ini`). Windows SmartScreen may warn because the exe is not code-signed: click **More info > Run anyway**.
+
 ## Updates
 
 The worker looks on GitHub once a day for a newer GH Songsmith. When there is one, the worker window says **Update available** and the page shows **laptop update X is out** next to the laptop status.
 
-To update:
+**Check now:** on the website, press **Check for updates** (top right). In the laptop window, press **U**: it checks and installs a newer version. With the exe, run `GH-Songsmith.exe --update` or press U; it replaces itself and keeps the old one in a `backup-<version>` folder.
+
+To update with the .bat (Python) version:
 
 1. Close the two GH Songsmith windows.
 2. Double-click **`Update-Songsmith.bat`**. It downloads the new version and replaces the laptop files. Your **`songsmith.ini`** is never touched, and the old files are kept in a **`backup-<version>`** folder.
@@ -104,7 +110,7 @@ To update:
 
 To turn the check off, set `check_for_updates = no` in `songsmith.ini`.
 
-**Publishing a new version (for the repo owner):** on GitHub, open the repo > **Releases** > **Draft a new release**, make a new tag like **`v2.0.0`** (it must be higher than the last one) on the `main` branch, and press **Publish release**. A GitHub Action attaches the **GH-Songsmith-2.0.0.zip** file to the release within a minute or two; laptops pick it up at their next daily check. The repo has to be public for laptops to see releases.
+**Publishing a new version (for the repo owner):** on GitHub, open the repo > **Releases** > **Draft a new release**, make a new tag like **`v2.1.0`** (it must match `VERSION` in `songsmith_worker.py`) (it must be higher than the last one) on the `main` branch, and press **Publish release**. A GitHub Action attaches the **GH-Songsmith-2.1.0.zip** file and **GH-Songsmith.exe** to the release within a minute or two; laptops pick it up at their next daily check. The repo has to be public for laptops to see releases.
 
 ## If something goes wrong
 

@@ -142,6 +142,7 @@
     <div class="laptop" title="The laptop makes the songs. It has to be on, with GH Songsmith running.">
       <span class="dot" id="dot"></span><span id="laptopText">Checking the laptop…</span>
     </div>
+    <button id="updBtn" type="button" title="Ask the laptop to look for a newer GH Songsmith" style="border:1px solid var(--line);background:var(--card);border-radius:8px;padding:4px 10px;font-size:13px;cursor:pointer">Check for updates</button>
   </header>
 
   <main>
@@ -416,6 +417,7 @@
     else if (l && l.lastSeen) text = 'Laptop offline (last seen ' + ago(l.lastSeen) + ')';
     else text = 'Laptop has not connected yet';
     if (on && l.info && l.info.update) text += ' · laptop update ' + l.info.update + ' is out';
+    else if (on && l.info && l.info.checked) text += ' · up to date (checked ' + ago(l.info.checked) + ')';
     $('laptopText').textContent = text;
   }
 
@@ -532,6 +534,12 @@
 
   // ---------- refresh ----------
   var busy = false, lastSig = '';
+  $('updBtn').onclick = function () {
+    $('laptopText').textContent = 'Asking the laptop to check for updates…';
+    call('apiCheckUpdate', PIN).then(function () { setTimeout(refresh, 8000); setTimeout(refresh, 20000); })
+      .catch(function (e) { alert(e.message); });
+  };
+
   function refresh() {
     if (busy) return Promise.resolve();
     busy = true;

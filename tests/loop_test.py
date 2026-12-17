@@ -9,4 +9,11 @@ assert w.update_available=="9.0.0"
 sw.latest_release=lambda repo: {"version":"1.0.0","zip_url":"","page":""}
 w.stop.clear(); t=threading.Thread(target=w.update_loop,daemon=True); t.start(); time.sleep(0.5); w.stop.set(); t.join(2)
 assert w.update_available is None
+# the website's "Check for updates" button: the next reply carries checkUpdate and the worker looks right away
+sw.latest_release=lambda repo: {"version":"9.5.0","zip_url":"","exe_url":"","page":""}
+w.update_available=None; w.update_checked=""
+w.page_asked({"job":None}); assert w.update_available is None and w.update_checked==""
+w.page_asked({"checkUpdate":True}); assert w.update_available=="9.5.0" and w.update_checked
+sw.latest_release=lambda repo: None
+w.page_asked({"checkUpdate":True}); assert w.update_available is None
 print("LOOP OK")

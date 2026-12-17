@@ -18,6 +18,7 @@ web_app_url = http://127.0.0.1:18080/exec
 worker_key = $(cat "$KEY_FILE")
 [acestep]
 api_url = http://127.0.0.1:18001
+start_acestep = no
 [worker]
 poll_seconds = 2
 stall_minutes = 1
