@@ -1,16 +1,16 @@
-# GH Songsmith 1.1.0
+# GH Songsmith 2.0.0
 
 Make full songs (vocals and music) from a style and lyrics, or from a short description.
 The songs are made on your own laptop by ACE-Step 1.5 (free, MIT license). A Google Apps
-Script web app takes the requests from any phone or computer, keeps the queue in a Google
-Sheet, and saves the finished MP3s in a private Google Drive folder.
+Script API keeps the queue in a Google Sheet and saves the finished MP3s in a private Google
+Drive folder. The website is a static page on GitHub Pages, built the same way as GH Scribe.
 
 Start with **SETUP.md**.
 
 ## What's in here
 
-- `apps-script/Code.gs` - the backend (queue, PIN check, laptop API, Drive saving)
-- `apps-script/Index.html` - the web page
+- `index.html` + `config.js` - the website (GitHub Pages). `config.js` holds your Apps Script URL
+- `apps-script/Code.gs` - the API (queue, PIN check, laptop API, Drive saving)
 - `apps-script/appsscript.json` - optional project manifest (time zone, web app settings)
 - `laptop/songsmith_worker.py` - the laptop worker (Python standard library only; runs on
   the Python that comes with the ACE-Step Windows package)
@@ -21,7 +21,7 @@ Start with **SETUP.md**.
 - `.github/workflows/release-zip.yml` - when a release is published, attaches
   `GH-Songsmith-<version>.zip`, which the update uses
 - `tests/` - stand-ins used to test without a GPU: `gas_mock.js` runs Code.gs in Node,
-  `mock_acestep.py` imitates ACE-Step's REST API (and checks request fields against
+  `run-tests.sh` runs them all, `mock_acestep.py` imitates ACE-Step's REST API (and checks request fields against
   ACE-Step's own source), `test_page.js` drives the page in jsdom, `upd_test.py` and `loop_test.py`
   test the update check and installer against a fake release.
 
@@ -48,5 +48,6 @@ Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `song
 
 ## Changes
 
+- 2.0.0: website is now static (GitHub Pages) and Apps Script is API-only, like GH Scribe. The worker stops a stalled song after 5 minutes (was 20), retries without the lyric helper, and warns when the graphics card has little free memory.
 - 1.1.0: update check, Update-Songsmith.bat, release zip workflow.
 - 1.0.0: first version.

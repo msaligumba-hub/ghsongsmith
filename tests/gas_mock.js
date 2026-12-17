@@ -2,17 +2,15 @@
 // and serves it over HTTP the way a deployed web app would:
 //   POST /exec        -> doPost, answered with a 302 redirect (like Google does)
 //   GET  /echo?id=..  -> the redirected answer
-//   POST /rpc/<fn>    -> page functions (stand-in for google.script.run), JSON array of args
-//   GET  /            -> doGet's HTML
+// The page and the worker both POST to /exec (page: {action, pin, args}; worker: {key, action}).
 const fs = require('fs');
 const http = require('http');
 const vm = require('vm');
 const crypto = require('crypto');
 
 const CODE = process.argv[2];
-const HTML = process.argv[3];
-const PORT = Number(process.argv[4] || 18080);
-const PIN = process.argv[5] || '4321';
+const PORT = Number(process.argv[3] || 18080);
+const PIN = process.argv[4] || '4321';
 
 // ---------- stand-ins ----------
 const props = {};
@@ -129,12 +127,9 @@ const ContentService = {
   MimeType: { JSON: 'application/json' },
   createTextOutput: text => ({ text, setMimeType() { return this; } }),
 };
-const HtmlService = {
-  createHtmlOutputFromFile: () => ({ html: fs.readFileSync(HTML, 'utf8'), setTitle() { return this; }, addMetaTag() { return this; } }),
-};
 
 const ctx = vm.createContext({
-  PropertiesService, LockService, SpreadsheetApp, DriveApp, Utilities, Logger, ContentService, HtmlService,
+  PropertiesService, LockService, SpreadsheetApp, DriveApp, Utilities, Logger, ContentService,
   console, Date, JSON, Math, String, Number, Object, Array, Error, RegExp,
 });
 // Set the PIN the way the user would: by editing the constant.
@@ -165,26 +160,9 @@ const server = http.createServer((req, res) => {
         res.writeHead(t ? 200 : 404, { 'Content-Type': 'application/json' });
         return res.end(t || '{}');
       }
-      if (req.method === 'POST' && url.pathname.startsWith('/rpc/')) {
-        const fn = url.pathname.slice(5);
-        if (!/^api[A-Z]\w+$/.test(fn) || typeof ctx[fn] !== 'function') throw new Error('no such function');
-        const args = JSON.parse(body || '[]');
-        try {
-          const result = ctx[fn].apply(null, args);
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ ok: true, result }));
-        } catch (e) {
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          return res.end(JSON.stringify({ ok: false, error: e.message }));
-        }
-      }
       if (req.method === 'GET' && url.pathname === '/debug') {
         res.writeHead(200, { 'Content-Type': 'application/json' });
         return res.end(JSON.stringify({ props, sheet: Object.values(spreadsheets)[0].sheets[0].rows, files: Object.fromEntries(Object.entries(files).map(([k, v]) => [k, { name: v.blob.name, size: v.blob.bytes.length, trashed: v.trashed }])), logs }));
-      }
-      if (req.method === 'GET' && url.pathname === '/') {
-        res.writeHead(200, { 'Content-Type': 'text/html' });
-        return res.end(ctx.doGet().html);
       }
       res.writeHead(404); res.end();
     } catch (e) {

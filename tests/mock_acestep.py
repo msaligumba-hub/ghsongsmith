@@ -86,7 +86,10 @@ class H(BaseHTTPRequestHandler):
                 j = jobs[tid]
                 j["polls"] += 1
                 b = j["body"]
-                if j["polls"] < 4:
+                if "STALLME" in b.get("prompt", "") and b.get("thinking"):
+                    res = [{"file": "", "wave": "", "status": 0, "progress": 0.0, "stage": "lm_thinking", "error": None}]
+                    out.append({"task_id": tid, "result": json.dumps(res), "status": 0, "progress_text": "thinking"})
+                elif j["polls"] < 4:
                     res = [{"file": "", "wave": "", "status": 0, "create_time": int(j["created"]), "env": "development",
                             "prompt": "", "lyrics": "", "metas": {}, "progress": j["polls"] * 0.25,
                             "stage": "dit_diffusion", "error": None}]

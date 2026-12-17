@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html>
 <head>
-<base target="_top">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <meta charset="utf-8">
 <title>GH Songsmith</title>
 <style>
@@ -238,6 +238,7 @@
   </main>
 </div>
 
+<script src="config.js"></script>
 <script>
   // ---------- small helpers ----------
   var $ = function (id) { return document.getElementById(id); };
@@ -246,14 +247,17 @@
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
+  // Talks to the Apps Script API (address in config.js). text/plain keeps it a "simple"
+  // request, so the browser sends no CORS preflight (Apps Script can't answer one).
   function call(fn) {
     var args = Array.prototype.slice.call(arguments, 1);
-    return new Promise(function (resolve, reject) {
-      var runner = google.script.run.withSuccessHandler(resolve).withFailureHandler(function (e) {
-        reject(new Error((e && e.message) || String(e)));
-      });
-      runner[fn].apply(runner, args);
-    });
+    var api = window.SONGSMITH_API || '';
+    if (!/^https:\/\/script\.google\.com\//.test(api)) return Promise.reject(new Error('This site is not connected yet: set SONGSMITH_API in config.js (see SETUP.md).'));
+    var body = { action: fn.replace(/^api/, '').toLowerCase(), pin: args[0], args: args.slice(1) };
+    return fetch(api, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) })
+      .then(function (r) { return r.json(); })
+      .then(function (j) { if (!j.ok) throw new Error(j.error || 'Something went wrong.'); return j.result; },
+            function () { throw new Error('Could not reach the song server. Check your internet and try again.'); });
   }
   function fmtTime(sec) { sec = Math.round(sec); return Math.floor(sec / 60) + ':' + ('0' + (sec % 60)).slice(-2); }
   function ago(iso) {

@@ -1,6 +1,6 @@
 # GH Songsmith setup guide
 
-GH Songsmith lets you type a style and lyrics (or just describe a song) on a web page, from your phone or any computer. Your laptop makes the song with a free AI called **ACE-Step 1.5** and the finished MP3s go into your Google Drive. It works like GH Scribe: the website takes the requests, and the laptop does the work when it's on.
+GH Songsmith lets you type a style and lyrics (or just describe a song) on a web page, from your phone or any computer. Your laptop makes the song with a free AI called **ACE-Step 1.5** and the finished MP3s go into your Google Drive. It is built the same way as GH Scribe: a website on GitHub Pages takes the requests, a Google Apps Script keeps the queue, and an app on the laptop does the work when it's on.
 
 **What it costs:** nothing. ACE-Step is free and open (MIT license), it runs on your own graphics card, and the website runs on Google Apps Script in your own Google account. No paid AI service is used.
 
@@ -35,39 +35,39 @@ Plan about an hour for the first setup, most of it waiting for downloads.
 
 > If Windows SmartScreen warns about the .bat file, click **More info > Run anyway**. It comes from the ACE-Step package you just downloaded.
 
-## Step 3. Set up the website (Google Apps Script)
+## Step 3. Set up the song server (Google Apps Script)
 
 Do this signed in to the Google account where you want the songs saved.
 
 1. Go to **script.google.com** and click **New project**. Rename it (top left) to **GH Songsmith**.
-2. **Code.gs:** delete everything in the editor and paste in the whole of `apps-script/Code.gs` from this package.
+2. **Code.gs:** delete everything in the editor and paste in the whole of `apps-script/Code.gs`.
 3. **Change the PIN:** near the top, change `const SITE_PIN = 'change-me';` to your own PIN, for example `const SITE_PIN = '2468';`. Anyone who uses the site needs this PIN.
-4. **Index.html:** click the **+** next to Files > **HTML**, name it exactly **`Index`** (Apps Script adds `.html`), delete what's in it, and paste in the whole of `apps-script/Index.html`.
-5. Click **Save** (the disk icon).
-6. **Run setup:** in the function menu at the top (next to Run/Debug) choose **`setup`**, then click **Run**. Google asks you to allow the script to use your Sheets and Drive. Click through and allow it (if it says "Google hasn't verified this app", click **Advanced > Go to GH Songsmith**, because it's your own script).
-7. When it finishes, the **Execution log** at the bottom shows a line starting with **`Worker key`**. Copy the long key after it. You'll paste it on the laptop in step 4. Setup also made a sheet called **GH Songsmith Database** and a Drive folder called **GH Songsmith Songs**.
-8. **Deploy:** click **Deploy > New deployment**. Click the gear next to "Select type" > **Web app**. Set:
-   - Description: `GH Songsmith`
-   - Execute as: **Me**
-   - Who has access: **Anyone**
+4. Click **Save** (the disk icon).
+5. **Run setup:** in the function menu at the top choose **`setup`**, then click **Run**. Google asks you to allow the script to use your Sheets and Drive. Click through and allow it (if it says "Google hasn't verified this app", click **Advanced > Go to GH Songsmith**, because it's your own script).
+6. When it finishes, the **Execution log** shows a line starting with **`Worker key`**. Copy the long key after it for step 5. Setup also made a sheet called **GH Songsmith Database** and a Drive folder called **GH Songsmith Songs**.
+7. **Deploy:** click **Deploy > New deployment**. Click the gear next to "Select type" > **Web app**. Set Execute as: **Me**, Who has access: **Anyone**. Click **Deploy** and copy the **Web app URL** (it ends in `/exec`).
 
-   Click **Deploy** and copy the **Web app URL** (it ends in `/exec`).
+> "Anyone" is needed so the website and the laptop can reach the server without a Google sign-in, the same way GH Scribe works. Strangers only get a PIN check. Your songs stay private in your Drive and are never shared by link.
 
-> "Anyone" is needed so the laptop can talk to the site without a Google sign-in, the same way GH Scribe works. Strangers who find the address only see the PIN screen. Your songs stay private in your Drive; they are never shared by link.
+## Step 4. Put the website on GitHub Pages
 
-## Step 4. Set up GH Songsmith on the laptop
+1. In this repo on GitHub, open **`config.js`**, click the pencil, and replace `PASTE-YOUR-WEB-APP-URL-HERE` with the Web app URL from step 3.7. Commit the change.
+2. Open **Settings > Pages**. Under "Build and deployment" choose **Deploy from a branch**, branch **main**, folder **/ (root)**, and Save.
+3. After a minute, the page shows your site address: `https://msaligumba-hub.github.io/ghsongsmith/`. Open it on your phone or computer and type your PIN. (For an address like GH Scribe's, add a custom domain in the same Pages screen, for example `songsmith.marksph.art`.)
+
+## Step 5. Set up the GH Songsmith laptop app
 
 1. Unzip this package and put the **`laptop`** folder somewhere simple, for example **`C:\GH-Songsmith`**.
 2. In that folder, copy **`songsmith.example.ini`** and rename the copy to **`songsmith.ini`**. Open it in Notepad and fill in:
-   - `web_app_url =` the Web app URL from step 3.8
-   - `worker_key =` the key from step 3.7
+   - `web_app_url =` the Web app URL from step 3.7
+   - `worker_key =` the key from step 3.6
 3. Save it. The other settings can stay as they are. By default every song is also saved on the laptop in **Music\GH Songsmith**; clear the `save_copies_to` line if you don't want that.
 4. If you put ACE-Step somewhere other than `C:\ACE-Step-1.5`, right-click **`Start-Songsmith.bat`** > Edit and change the `ACESTEP_DIR` line.
 
-## Step 5. Start it and make a first song
+## Step 6. Start it and make a first song
 
 1. Double-click **`Start-Songsmith.bat`**. Two windows open: **ACE-Step song AI** (the AI loading, takes a minute or two) and **GH Songsmith worker**. Keep both open while you want songs made.
-2. When the worker window says **"ACE-Step is ready. Waiting for songs."**, open your Web app URL on your phone or computer and type your PIN.
+2. When the worker window says **"ACE-Step is ready. Waiting for songs."**, open your GH Songsmith website and type your PIN.
 3. The top right should say **Laptop is ready**.
 4. For a first test, choose **I have lyrics**, add a short style and a verse and chorus, set **Length** to 1:00 and **Versions** to 1, and press **Add to the queue**. The song shows **Making**, then **Ready** with a Play button.
 
@@ -88,7 +88,7 @@ Do this signed in to the Google account where you want the songs saved.
 - **One GPU job at a time:** don't run GH Scribe transcription, Stem Splitter or games while songs are being made. They share the same graphics memory and can make songs fail.
 - **Start with Windows (optional):** press Win+R, type `shell:startup`, press Enter, and put a shortcut to `Start-Songsmith.bat` in that folder.
 - **Stopping:** close the two windows, or press Ctrl+C in the worker window. A song that was half made goes back in line.
-- **If you change Code.gs or Index.html later:** Deploy > Manage deployments > pencil icon > Version: **New version** > Deploy. The address stays the same.
+- **If you change Code.gs later:** Deploy > Manage deployments > pencil icon > Version: **New version** > Deploy. The address stays the same.
 - **Using the songs:** ACE-Step's MIT license doesn't limit what you do with the songs you make. Don't paste in someone else's copyrighted lyrics. Some platforms (YouTube, Spotify) ask you to say when music is AI-made.
 
 ## Updates
@@ -99,21 +99,24 @@ To update:
 
 1. Close the two GH Songsmith windows.
 2. Double-click **`Update-Songsmith.bat`**. It downloads the new version and replaces the laptop files. Your **`songsmith.ini`** is never touched, and the old files are kept in a **`backup-<version>`** folder.
-3. If it says **website files changed**, open the new `Code.gs` and `Index.html` from the **`website-files`** folder, paste them into your Apps Script project (keep your own `SITE_PIN` line), and deploy a new version (Deploy > Manage deployments > pencil icon > Version: **New version** > Deploy).
+3. If it says **the Apps Script file changed**, open the new `Code.gs` from the **`website-files`** folder, paste it into your Apps Script project (keep your own `SITE_PIN` line), and deploy a new version (Deploy > Manage deployments > pencil icon > Version: **New version** > Deploy). The website itself updates when this repo is updated; keep your own `config.js` line.
 4. Start **`Start-Songsmith.bat`** again.
 
 To turn the check off, set `check_for_updates = no` in `songsmith.ini`.
 
-**Publishing a new version (for the repo owner):** on GitHub, open the repo > **Releases** > **Draft a new release**, make a new tag like **`v1.1.0`** (it must be higher than the last one) on the `main` branch, and press **Publish release**. A GitHub Action attaches the **GH-Songsmith-1.1.0.zip** file to the release within a minute or two; laptops pick it up at their next daily check. The repo has to be public for laptops to see releases.
+**Publishing a new version (for the repo owner):** on GitHub, open the repo > **Releases** > **Draft a new release**, make a new tag like **`v2.0.0`** (it must be higher than the last one) on the `main` branch, and press **Publish release**. A GitHub Action attaches the **GH-Songsmith-2.0.0.zip** file to the release within a minute or two; laptops pick it up at their next daily check. The repo has to be public for laptops to see releases.
 
 ## If something goes wrong
 
 | What you see | What to do |
 |---|---|
+| Page says **This site is not connected yet** | `config.js` still has the placeholder. Paste your Web app URL into it (step 4.1). |
+| Page says **Could not reach the song server** | Check your internet, and that the Web app is deployed with access **Anyone**. |
 | Page says **Laptop offline** | Start `Start-Songsmith.bat` on the laptop and check it's online. |
 | Page says **song AI is starting** for a long time | Look at the ACE-Step window for an error. The first start after a reboot can take a few minutes. |
 | Worker window says **Wrong worker key** | Copy the key again from the Apps Script log (run `setup` again; it shows the same key) into `songsmith.ini`. |
 | Song **Failed: ran out of graphics memory** | Use 1 version and a shorter length, and close other apps that use the graphics card. |
+| Song **Failed: the song AI got stuck** | The worker now gives up after 5 minutes of no movement (and for "I have lyrics" retries once without the lyric helper by itself). Close the ACE-Step window, start `Start-Songsmith.bat` again and press **Try again**. |
 | Song **Failed** with a message about the **LM / lyric helper** | In `songsmith.ini` set `use_thinking = no` and restart. "Just describe it" needs the lyric helper, so use "I have lyrics" in that case. |
 | Worker says **Could not reach the GH Songsmith site** | Check the laptop's internet and that `web_app_url` ends in `/exec`. |
 | PIN screen says **site PIN has not been set** | Change `SITE_PIN` in Code.gs, save, and deploy a new version. |

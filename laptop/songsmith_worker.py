@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "1.1.0"
+VERSION = "2.0.0"
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The GitHub repo the update check looks at for new releases ("owner/name").
 DEFAULT_UPDATE_REPO = "msaligumba-hub/ghsongsmith"
@@ -56,7 +56,8 @@ class Settings:
         self.steps = cp.getint("acestep", "inference_steps", fallback=8)
         self.model = cp.get("acestep", "model", fallback="").strip()
         self.poll_seconds = max(2, cp.getint("worker", "poll_seconds", fallback=5))
-        self.max_minutes = max(2, cp.getint("worker", "max_minutes_per_song", fallback=20))
+        self.max_minutes = max(2, cp.getint("worker", "max_minutes_per_song", fallback=15))
+        self.stall_minutes = max(1, cp.getint("worker", "stall_minutes", fallback=5))
         self.laptop_name = cp.get("worker", "laptop_name", fallback="").strip() or socket.gethostname()
         self.copy_folder = cp.get("worker", "save_copies_to", fallback="").strip()
         self.check_updates = cp.getboolean("updates", "check_for_updates", fallback=True)
@@ -164,8 +165,9 @@ class AceStep:
         raise RuntimeError("Could not find the song file ACE-Step made: " + file_ref[:120])
 
 
-def build_request(job, s):
+def build_request(job, s, use_lm=None):
     """Turn a GH Songsmith job into an ACE-Step /release_task request."""
+    use_lm = s.use_lm if use_lm is None else use_lm
     duration = int(job.get("duration") or 150)
     versions = 2 if int(job.get("versions") or 1) == 2 else 1
     language = job.get("language") or "auto"
@@ -198,7 +200,7 @@ def build_request(job, s):
     else:
         req["prompt"] = (job.get("style") or "").strip()
         req["lyrics"] = "[Instrumental]" if instrumental else (job.get("lyrics") or "").strip()
-        req["thinking"] = bool(s.use_lm)
+        req["thinking"] = bool(use_lm)
         req["audio_duration"] = duration
         if instrumental:
             req["vocal_language"] = "unknown"
@@ -344,33 +346,18 @@ class Worker:
                  job.get("versions"), "" if job.get("versions") == 1 else "s")
         started = time.time()
         try:
-            request = build_request(job, self.s)
-            task_id = self.ace.submit(request)
-            log.info("ACE-Step task %s", task_id)
-            last_progress = 0
-            deadline = started + self.s.max_minutes * 60
-            while True:
-                if self.stop.is_set():
-                    raise KeyboardInterrupt
-                item = self.ace.query(task_id)
-                status, entries = parse_result(item)
-                if status == 1:
-                    break
-                if status == 2:
-                    err = ""
-                    for e in entries:
-                        err = err or e.get("error") or ""
-                    raise RuntimeError("ACE-Step could not make the song. " + (err or str(item.get("progress_text") or ""))[:300])
-                if time.time() > deadline:
-                    raise RuntimeError("It took longer than %d minutes, so it was stopped." % self.s.max_minutes)
-                if time.time() - last_progress > 10:
-                    last_progress = time.time()
-                    try:
-                        self.site.call("progress", id=job["id"], text=progress_text(item, entries, started), info=self.info())
-                    except Exception as e:
-                        log.debug("Progress update failed: %s", e)
-                time.sleep(2)
-
+            gpu_warning = low_gpu_memory()
+            if gpu_warning:
+                log.warning(gpu_warning)
+            try:
+                entries = self.run_ace(job, started, build_request(job, self.s))
+            except Stalled as e:
+                # The lyric helper is the usual culprit. For "I have lyrics" songs, try once without it.
+                if job.get("mode") == "describe" or not self.s.use_lm:
+                    raise
+                log.warning("%s Trying again without the lyric helper.", e)
+                self.site.call("progress", id=job["id"], text="Stuck, trying again without the lyric helper", info=self.info())
+                entries = self.run_ace(job, time.time(), build_request(job, self.s, use_lm=False))
             files = [e.get("file") for e in entries if e.get("file")]
             if not files:
                 raise RuntimeError("ACE-Step finished but gave no audio file.")
@@ -411,6 +398,40 @@ class Worker:
         finally:
             self.current_job = None
 
+    def run_ace(self, job, started, request):
+        """Send one request to ACE-Step and wait for the finished entries. Raises Stalled if it stops moving."""
+        task_id = self.ace.submit(request)
+        log.info("ACE-Step task %s", task_id)
+        last_progress = 0
+        deadline = started + self.s.max_minutes * 60
+        seen, moved = None, time.time()
+        while True:
+            if self.stop.is_set():
+                raise KeyboardInterrupt
+            item = self.ace.query(task_id)
+            status, entries = parse_result(item)
+            if status == 1:
+                return entries
+            if status == 2:
+                err = ""
+                for e in entries:
+                    err = err or e.get("error") or ""
+                raise RuntimeError("ACE-Step could not make the song. " + (err or str(item.get("progress_text") or ""))[:300])
+            sig = json.dumps([item.get("progress_text"), [(e.get("progress"), e.get("stage")) for e in entries]])
+            if sig != seen:
+                seen, moved = sig, time.time()
+            if time.time() - moved > self.s.stall_minutes * 60:
+                raise Stalled("ACE-Step has not moved for %d minutes." % self.s.stall_minutes)
+            if time.time() > deadline:
+                raise RuntimeError("It took longer than %d minutes, so it was stopped." % self.s.max_minutes)
+            if time.time() - last_progress > 10:
+                last_progress = time.time()
+                try:
+                    self.site.call("progress", id=job["id"], text=progress_text(item, entries, started), info=self.info())
+                except Exception as e:
+                    log.debug("Progress update failed: %s", e)
+            time.sleep(2)
+
     def upload_with_retry(self, song_id, index, ext, audio):
         b64 = base64.b64encode(audio).decode("ascii")
         last = None
@@ -437,6 +458,23 @@ class Worker:
             log.info("Saved a copy: %s", path)
         except Exception as e:
             log.warning("Could not save a copy on the laptop: %s", e)
+
+
+class Stalled(RuntimeError):
+    pass
+
+
+def low_gpu_memory(min_free_mib=4000):
+    """A warning if the graphics card has little free memory (another app is using it), else ''."""
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=10)
+        free = int(out.stdout.strip().splitlines()[0])
+    except Exception:
+        return ""
+    if free < min_free_mib:
+        return "Only %d MB of graphics memory is free. Close other apps that use the graphics card (GH Scribe, Stem Splitter, games)." % free
+    return ""
 
 
 def gpu_name():
@@ -477,6 +515,8 @@ def friendly_error(e):
         return "The laptop ran out of graphics memory. Try a shorter song or 1 version."
     if "5hz lm init failed" in low:
         return "The lyric helper (LM) could not start on the laptop. Use 'I have lyrics', or set use_thinking = no in songsmith.ini."
+    if isinstance(e, Stalled):
+        return "The song AI got stuck and stopped moving. Close the ACE-Step window, start GH Songsmith again, and press Try again."
     if isinstance(e, urllib.error.URLError):
         return "The laptop lost its connection while making the song."
     return text[:400]
@@ -578,7 +618,7 @@ def install_update(settings_path):
         target = os.path.join(web, base)
         new = z.read(n)
         old = open(target, "rb").read() if os.path.exists(target) else None
-        if old != new and base in ("Code.gs", "Index.html"):
+        if old != new and base == "Code.gs":
             changed.append(base)
         with open(target, "wb") as f:
             f.write(new)
@@ -587,8 +627,8 @@ def install_update(settings_path):
     print("Done. GH Songsmith is now version %s. Your old files are in %s." % (latest["version"], backup))
     print("The website files for this version are in the website-files folder.")
     if changed:
-        print("These website files changed: " + ", ".join(changed) + ".")
-        print("Paste them into your Apps Script project and deploy a new version (see SETUP.md).")
+        print("The Apps Script file changed: " + ", ".join(changed) + ".")
+        print("Paste it into your Apps Script project and deploy a new version (see SETUP.md).")
     print("Start GH Songsmith again with Start-Songsmith.bat.")
     return 0
 

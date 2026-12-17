@@ -1,11 +1,12 @@
 /**
  * GH Songsmith — Apps Script backend
  *
- * This script does three things:
- *   1. Shows the GH Songsmith web page (Index.html).
+ * This script is the API behind the GH Songsmith website (index.html on
+ * GitHub Pages), exactly like GH Scribe. It does three things:
+ *   1. Checks the site PIN and answers the web page (POST JSON with a "pin").
  *   2. Keeps the list of songs in a Google Sheet (the queue).
- *   3. Lets the laptop worker pick up songs, and saves the finished
- *      MP3 files into a private Google Drive folder.
+ *   3. Lets the laptop worker pick up songs (POST JSON with the worker "key"),
+ *      and saves the finished MP3 files into a private Google Drive folder.
  *
  * The songs themselves are made on your laptop by ACE-Step. Nothing
  * here costs money and nothing is sent to an outside AI service.
@@ -93,13 +94,11 @@ function makeNewWorkerKey() {
 }
 
 // ---------------------------------------------------------------------------
-// Web page
+// Web page API (the page POSTs text/plain JSON, so the browser sends no CORS preflight)
 // ---------------------------------------------------------------------------
 
 function doGet() {
-  return HtmlService.createHtmlOutputFromFile('Index')
-    .setTitle('GH Songsmith')
-    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+  return json_({ ok: true, app: 'GH Songsmith API' });
 }
 
 function checkPin_(pin) {
@@ -194,7 +193,7 @@ function apiAudio(pin, id, index) {
 }
 
 // ---------------------------------------------------------------------------
-// Laptop worker API (POST JSON to the web app URL)
+// Laptop worker API (POST JSON with the worker key)
 // ---------------------------------------------------------------------------
 
 function doPost(e) {
@@ -204,13 +203,29 @@ function doPost(e) {
   } catch (err) {
     return json_({ ok: false, error: 'Bad JSON' });
   }
-  const key = PropertiesService.getScriptProperties().getProperty('WORKER_KEY');
-  if (!key || body.key !== key) return json_({ ok: false, error: 'Wrong worker key' });
   try {
-    const result = workerAction_(body);
-    return json_(Object.assign({ ok: true }, result));
+    if (body.key !== undefined) {
+      const key = PropertiesService.getScriptProperties().getProperty('WORKER_KEY');
+      if (!key || body.key !== key) return json_({ ok: false, error: 'Wrong worker key' });
+      return json_(Object.assign({ ok: true }, workerAction_(body)));
+    }
+    return json_({ ok: true, result: pageAction_(body) });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
+  }
+}
+
+/** What the web page may ask for. Every one checks the PIN. */
+function pageAction_(body) {
+  const a = body.args || [];
+  switch (body.action) {
+    case 'login': return apiLogin(body.pin);
+    case 'state': return apiState(body.pin);
+    case 'create': return apiCreate(body.pin, a[0]);
+    case 'delete': return apiDelete(body.pin, a[0]);
+    case 'retry': return apiRetry(body.pin, a[0]);
+    case 'audio': return apiAudio(body.pin, a[0], a[1]);
+    default: throw new Error('Unknown action');
   }
 }
 

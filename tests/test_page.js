@@ -1,7 +1,8 @@
-// Drives the real Index.html in jsdom against the Apps Script stand-in and the running worker.
+// Drives the real index.html in jsdom against the Apps Script stand-in and the running worker.
 const { JSDOM } = require('jsdom');
 const assert = require('assert');
 const BASE = 'http://127.0.0.1:18080';
+const KEY_FILE = process.env.KEY_FILE;
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 async function until(fn, ms, what) {
@@ -11,23 +12,13 @@ async function until(fn, ms, what) {
 }
 
 (async () => {
-  const html = await (await fetch(BASE + '/')).text();
+  const html = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8');
   const dom = new JSDOM(html, {
-    runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://script.google.com/macros/s/test/exec',
+    runScripts: 'dangerously', pretendToBeVisual: true, url: 'https://ghsongsmith.example/',
     beforeParse(w) {
-      // google.script.run stand-in: same calling style as the real one.
-      function runner(ok, fail) {
-        return new Proxy({}, { get(_, name) {
-          if (name === 'withSuccessHandler') return f => runner(f, fail);
-          if (name === 'withFailureHandler') return f => runner(ok, f);
-          return (...args) => {
-            fetch(BASE + '/rpc/' + name, { method: 'POST', body: JSON.stringify(args) })
-              .then(r => r.json())
-              .then(j => j.ok ? ok && ok(JSON.parse(JSON.stringify(j.result))) : fail && fail(new w.Error(j.error)));
-          };
-        } });
-      }
-      w.google = { script: { get run() { return runner(null, null); } } };
+      // The page's API address (config.js is not loaded by jsdom) and a fetch that reaches the Apps Script stand-in.
+      w.SONGSMITH_API = 'https://script.google.com/macros/s/test/exec';
+      w.fetch = (u, o) => fetch(BASE + '/exec', o);
       w.URL.createObjectURL = () => 'blob:test-' + Math.random();
       w.HTMLMediaElement.prototype.play = function () { this._played = true; return Promise.resolve(); };
       w.scrollTo = () => {};
@@ -107,6 +98,14 @@ async function until(fn, ms, what) {
   $('makeBtn').click();
   await until(() => /FAIL test/.test($('formMsg').textContent), 3000, 'queued 3');
   ok('song 3 queued');
+
+  // 5b. A song whose lyric helper hangs: the worker must notice and finish it without the helper.
+  $('title').value = 'Stuck helper';
+  $('style').value = 'STALLME hymn';
+  $('lyrics').value = '[Verse]\nAmazing grace';
+  $('makeBtn').click();
+  await until(() => /Stuck helper" is in the queue/.test($('formMsg').textContent), 3000, 'queued 4');
+  ok('song 4 (hung lyric helper) queued');
   assert.ok(!d.querySelector('#list b'), 'title HTML must be escaped');
   ok('song titles are shown as text, not HTML');
 
@@ -114,13 +113,15 @@ async function until(fn, ms, what) {
   await until(async () => {
     await w.eval('lastSig = ""; refresh()');
     const badges = Array.from(d.querySelectorAll('.badge')).map(b => b.textContent);
-    return badges.length === 3 && !badges.some(b => /Waiting|Making/.test(b)) && badges;
-  }, 90000, 'songs finished');
+    return badges.length === 4 && !badges.some(b => /Waiting|Making/.test(b)) && badges;
+  }, 240000, 'songs finished');
   const badges = Array.from(d.querySelectorAll('.song')).map(s => s.querySelector('h3').textContent);
   ok('statuses: ' + badges.join(' | '));
   assert.ok(badges.some(b => /Faithful Every Morning.*Ready/.test(b)));
   assert.ok(badges.some(b => /Salamat Panginoon.*Ready/.test(b)));
   assert.ok(badges.some(b => /FAIL test.*Failed/.test(b)));
+  assert.ok(badges.some(b => /Stuck helper.*Ready/.test(b)));
+  ok('a hung lyric helper is retried without it and the song is made');
   assert.match($('list').textContent, /ran out of graphics memory/);
   ok('failed song shows a plain reason');
 
@@ -163,11 +164,11 @@ async function until(fn, ms, what) {
   s3b.querySelector('button[data-act=delete]').click();
   const s1 = Array.from(d.querySelectorAll('.song')).find(s => /Faithful Every Morning/.test(s.textContent));
   s1.querySelector('button[data-act=delete]').click();
-  await until(async () => { await w.eval('lastSig = ""; refresh()'); return d.querySelectorAll('.song').length === 1; }, 5000, 'deleted');
+  await until(async () => { await w.eval('lastSig = ""; refresh()'); return d.querySelectorAll('.song').length === 2; }, 5000, 'deleted');
   ok('Delete removes songs from the list');
 
   // A laptop that has seen a newer release on GitHub says so on the page.
-  const key = require('fs').readFileSync('/tmp/songsmith_key', 'utf8').trim();
+  const key = require('fs').readFileSync(KEY_FILE, 'utf8').trim();
   await until(async () => {
     await fetch(BASE + '/exec', { method: 'POST', body: JSON.stringify({ key, action: 'heartbeat', info: { name: 'Test laptop', engine: 'ready', version: '1.1.0', update: '9.9.9' } }) });
     await w.eval('lastSig = ""; refresh()');

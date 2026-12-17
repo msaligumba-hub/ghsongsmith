@@ -16,7 +16,7 @@ jobs:
           VERSION="${GITHUB_REF_NAME#v}"
           NAME="GH-Songsmith-${VERSION}"
           mkdir -p "dist/${NAME}"
-          cp -r apps-script laptop tests README.md SETUP.md "dist/${NAME}/"
+          cp -r apps-script laptop tests index.html config.js README.md SETUP.md "dist/${NAME}/"
           cd dist && zip -r "${NAME}.zip" "${NAME}"
       - name: Upload to the release
         env:
