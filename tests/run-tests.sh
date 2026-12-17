@@ -5,6 +5,7 @@ set -e
 cd "$(dirname "$0")/.."
 T=$(mktemp -d); export KEY_FILE="$T/key"
 curl -sL -o "$T/models.py" https://raw.githubusercontent.com/ACE-Step/ACE-Step-1.5/main/acestep/api/http/release_task_models.py
+test "$(tr -d "\r\n " < VERSION)" = "$(grep -oP '^VERSION = "\K[^"]+' laptop/songsmith_worker.py)" || { echo "VERSION file does not match the worker"; exit 1; }
 cp -r laptop "$T/laptop" && echo "[site]" > "$T/laptop/songsmith.ini"
 python tests/loop_test.py "$T/laptop"
 python tests/upd_test.py "$T/laptop"  # last: it overwrites the copy

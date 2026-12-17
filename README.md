@@ -16,14 +16,14 @@ Start with **SETUP.md**.
   the Python that comes with the ACE-Step Windows package)
 - `laptop/Start-Songsmith.bat` - starts ACE-Step and the worker
 - `laptop/songsmith.example.ini` - settings to copy to songsmith.ini
-- `laptop/Update-Songsmith.bat` - downloads the newest release and replaces the laptop files
+- `laptop/Update-Songsmith.bat` - downloads the newest version from `main` and replaces the laptop files
   (never songsmith.ini)
-- `.github/workflows/release-zip.yml` - when a release is published, attaches
-  `GH-Songsmith-<version>.zip`, which the update uses
+- `dist/GH-Songsmith.exe` + `VERSION` - the built laptop app and the version number laptops compare with.
+  `build-exe.bat` rebuilds both (no GitHub release needed)
 - `tests/` - stand-ins used to test without a GPU: `gas_mock.js` runs Code.gs in Node,
   `run-tests.sh` runs them all, `mock_acestep.py` imitates ACE-Step's REST API (and checks request fields against
   ACE-Step's own source), `test_page.js` drives the page in jsdom, `upd_test.py` and `loop_test.py`
-  test the update check and installer against a fake release.
+  test the update check and installer against a fake GitHub.
 
 ## How the laptop talks to ACE-Step
 
@@ -34,12 +34,12 @@ until status is 1 (done) or 2 (failed), then `GET /v1/audio?path=...` for each M
 
 ## Updates
 
-Once a day the worker asks `api.github.com/repos/<github_repo>/releases/latest` (default
-`msaligumba-hub/ghsongsmith`) for the newest tag. If it is higher than the worker's VERSION,
-the worker window and the web page say an update is out. `Update-Songsmith.bat` runs
-`songsmith_worker.py --update`, which downloads the release's GH-Songsmith zip (only from
-github.com), backs up the old laptop files and writes the new ones. Website files go to
-`laptop/website-files/` for pasting into Apps Script.
+Once a day the worker reads `raw.githubusercontent.com/<github_repo>/main/VERSION` (default
+`msaligumba-hub/ghsongsmith`). If it is higher than the worker's VERSION, the worker window and the
+web page say an update is out. `Update-Songsmith.bat` runs `songsmith_worker.py --update`, which
+downloads `main` as a zip from github.com, backs up the old laptop files and writes the new ones. The
+exe replaces itself from `dist/GH-Songsmith.exe`. Website files go to `laptop/website-files/` for
+pasting into Apps Script.
 
 ## Never commit
 
@@ -48,7 +48,7 @@ Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `song
 
 ## Changes
 
-- 2.1.0: GH-Songsmith.exe (built by the release workflow; starts ACE-Step itself and updates itself), a "Check for updates" button on the site, and U in the worker window to check and install.
+- 2.1.0: GH-Songsmith.exe (committed in `dist/`; starts ACE-Step itself and updates itself), a "Check for updates" button on the site, and U in the worker window to check and install.
 - 2.0.0: website is now static (GitHub Pages) and Apps Script is API-only, like GH Scribe. The worker stops a stalled song after 5 minutes (was 20), retries without the lyric helper, and warns when the graphics card has little free memory.
-- 1.1.0: update check, Update-Songsmith.bat, release zip workflow.
+- 1.1.0: update check, Update-Songsmith.bat, release zip workflow (later replaced by the VERSION file).
 - 1.0.0: first version.

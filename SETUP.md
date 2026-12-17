@@ -93,11 +93,11 @@ Do this signed in to the Google account where you want the songs saved.
 
 ## Using the exe instead of Python (optional)
 
-Each release also has a **`GH-Songsmith.exe`** (on the repo's Releases page). Put it in your `C:\GH-Songsmith` folder next to `songsmith.ini` and double-click it instead of `Start-Songsmith.bat`. It does the same job and also starts ACE-Step for you (from `acestep_dir` in `songsmith.ini`). Windows SmartScreen may warn because the exe is not code-signed: click **More info > Run anyway**.
+The repo has a ready-made **`GH-Songsmith.exe`** in its **`dist`** folder. Download it and put it in your `C:\GH-Songsmith` folder next to `songsmith.ini` and double-click it instead of `Start-Songsmith.bat`. It does the same job and also starts ACE-Step for you (from `acestep_dir` in `songsmith.ini`). Windows SmartScreen may warn because the exe is not code-signed: click **More info > Run anyway**.
 
 ## Updates
 
-The worker looks on GitHub once a day for a newer GH Songsmith. When there is one, the worker window says **Update available** and the page shows **laptop update X is out** next to the laptop status.
+The worker looks on GitHub once a day for a newer GH Songsmith (the `VERSION` file on the main branch). When there is one, the worker window says **Update available** and the page shows **laptop update X is out** next to the laptop status.
 
 **Check now:** on the website, press **Check for updates** (top right). In the laptop window, press **U**: it checks and installs a newer version. With the exe, run `GH-Songsmith.exe --update` or press U; it replaces itself and keeps the old one in a `backup-<version>` folder.
 
@@ -110,7 +110,7 @@ To update with the .bat (Python) version:
 
 To turn the check off, set `check_for_updates = no` in `songsmith.ini`.
 
-**Publishing a new version (for the repo owner):** on GitHub, open the repo > **Releases** > **Draft a new release**, make a new tag like **`v2.1.0`** (it must match `VERSION` in `songsmith_worker.py`) (it must be higher than the last one) on the `main` branch, and press **Publish release**. A GitHub Action attaches the **GH-Songsmith-2.1.0.zip** file and **GH-Songsmith.exe** to the release within a minute or two; laptops pick it up at their next daily check. The repo has to be public for laptops to see releases.
+**Publishing a new version (for the repo owner):** no GitHub release is needed. Raise `VERSION` in `laptop/songsmith_worker.py`, run `build-exe.bat` (it builds `dist/GH-Songsmith.exe` and writes the `VERSION` file), and commit and push everything. Laptops look at the `VERSION` file on `main` once a day, or when someone presses Check for updates. The repo has to be public for laptops to see it.
 
 ## If something goes wrong
 
@@ -126,6 +126,5 @@ To turn the check off, set `check_for_updates = no` in `songsmith.ini`.
 | Song **Failed** with a message about the **LM / lyric helper** | In `songsmith.ini` set `use_thinking = no` and restart. "Just describe it" needs the lyric helper, so use "I have lyrics" in that case. |
 | Worker says **Could not reach the GH Songsmith site** | Check the laptop's internet and that `web_app_url` ends in `/exec`. |
 | PIN screen says **site PIN has not been set** | Change `SITE_PIN` in Code.gs, save, and deploy a new version. |
-| `Update-Songsmith.bat` says **zip file isn't attached yet** | Wait a few minutes after publishing the release and run it again. On GitHub, the Actions tab shows whether the "Attach release zip" job finished. |
 
 The worker keeps a log in `songsmith-worker.log` next to it, which helps if you need to ask me about a problem.

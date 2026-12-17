@@ -31,7 +31,7 @@ import urllib.request
 VERSION = "2.1.0"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
-# The GitHub repo the update check looks at for new releases ("owner/name").
+# The GitHub repo the update check looks at for a newer version ("owner/name").
 DEFAULT_UPDATE_REPO = "msaligumba-hub/ghsongsmith"
 
 log = logging.getLogger("songsmith")
@@ -282,7 +282,7 @@ class Worker:
         }
 
     def check_now(self):
-        """Look on GitHub for a newer release right now. Returns the release if it is newer, else None."""
+        """Look on GitHub for a newer version right now. Returns the release if it is newer, else None."""
         latest = latest_release(self.s.update_repo)
         self.update_checked = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         if latest and version_tuple(latest["version"]) > version_tuple(VERSION):
@@ -338,7 +338,7 @@ class Worker:
             except Exception as e:
                 log.debug("Heartbeat failed: %s", e)
 
-    # Once at start and then once a day, look on GitHub for a newer release.
+    # Once at start and then once a day, look on GitHub for a newer version.
     def update_loop(self):
         while True:
             try:
@@ -591,28 +591,22 @@ def version_tuple(v):
 
 
 def latest_release(repo):
-    """The newest published release of owner/name on GitHub, or None."""
+    """The newest version published on the repo's main branch (the VERSION file), or None.
+    No GitHub release is needed: the exe is committed to dist/ and the zip is main itself."""
     if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
         return None
     try:
-        r = http_json("https://api.github.com/repos/%s/releases/latest" % repo,
-                      headers={"Accept": "application/vnd.github+json"}, timeout=20)
+        text = http_bytes("https://raw.githubusercontent.com/%s/main/VERSION" % repo, timeout=20).decode("utf-8", "replace").strip()
     except urllib.error.HTTPError as e:
-        if e.code == 404:  # no release yet (or the repo is private)
+        if e.code == 404:  # no VERSION file yet (or the repo is private)
             return None
         raise
-    tag = str(r.get("tag_name") or "")
-    if not re.match(r"^v?\d+\.\d+(\.\d+)?$", tag):
+    if not re.match(r"^\d+\.\d+(\.\d+)?$", text):
         return None
-    zip_url = exe_url = ""
-    for a in r.get("assets") or []:
-        name = str(a.get("name") or "")
-        url = str(a.get("browser_download_url") or "")
-        if name.lower().startswith("gh-songsmith") and name.lower().endswith(".zip") and url.startswith("https://github.com/"):
-            zip_url = url
-        if name.lower() == "gh-songsmith.exe" and url.startswith("https://github.com/"):
-            exe_url = url
-    return {"version": tag.lstrip("v"), "zip_url": zip_url, "exe_url": exe_url, "page": "https://github.com/%s/releases/latest" % repo}
+    return {"version": text,
+            "zip_url": "https://github.com/%s/archive/refs/heads/main.zip" % repo,
+            "exe_url": "https://raw.githubusercontent.com/%s/main/dist/GH-Songsmith.exe" % repo,
+            "page": "https://github.com/%s" % repo}
 
 
 # Files in the laptop folder that an update may replace. songsmith.ini is never touched.
@@ -622,7 +616,7 @@ UPDATABLE = ("songsmith_worker.py", "Start-Songsmith.bat", "Update-Songsmith.bat
 def install_exe_update(latest):
     """Replace GH-Songsmith.exe with the newest one. A running exe can be renamed, so the old one is moved aside first."""
     if not latest.get("exe_url"):
-        print("Version %s is out, but GH-Songsmith.exe isn't attached yet. Try again in a few minutes,\nor download it from %s" % (latest["version"], latest["page"]))
+        print("Version %s is out, but there is no GH-Songsmith.exe for it yet. Try again later." % latest["version"])
         return 1
     print("Downloading GH Songsmith %s..." % latest["version"])
     data = http_bytes(latest["exe_url"], timeout=300)
@@ -654,18 +648,13 @@ def install_update(settings_path):
     print("Checking GitHub (%s) for the newest GH Songsmith..." % repo)
     latest = latest_release(repo)
     if not latest:
-        print("No published release found. Nothing to do.")
+        print("Could not find a published version. Nothing to do.")
         return 1
     if version_tuple(latest["version"]) <= version_tuple(VERSION):
         print("You already have the newest version (%s)." % VERSION)
         return 0
     if FROZEN:
         return install_exe_update(latest)
-    if not latest["zip_url"]:
-        print("Version %s is out, but its zip file isn't attached yet. Try again in a few minutes," % latest["version"])
-        print("or download it yourself from " + latest["page"])
-        return 1
-
     print("Downloading GH Songsmith %s..." % latest["version"])
     data = http_bytes(latest["zip_url"], timeout=300)
     z = zipfile.ZipFile(io.BytesIO(data))
