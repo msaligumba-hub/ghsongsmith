@@ -163,6 +163,13 @@ async function until(fn, ms, what) {
   assert.strictEqual(d.querySelector('audio').currentTime, 4.2);
   ok('chords show as a chart and tapping one seeks the player');
   assert.ok(faithful().querySelector('button[data-act=lyrics]'), 'lyrics button still there');
+  const lines = Array.from(faithful().querySelectorAll('.chart .ln'));
+  assert.ok(lines.length > 2, 'lyric lines in the chart');
+  assert.ok(faithful().querySelector('.chart .cl'), 'chords sit above lyric lines');
+  assert.ok(/Every morning Your mercy is new/.test(faithful().querySelector('.chart').textContent), 'lyrics are in the chart');
+  const placed = Array.from(faithful().querySelectorAll('.chart .cl')).map(e => e.textContent.replace(/\s+/g, ' ').trim()).join(' ');
+  assert.strictEqual(placed, 'C Am F G C', 'every chord appears once, in order');
+  ok('chords are placed above the lyric lines');
 
   // 8. Reuse fills the form
   const s2 = Array.from(d.querySelectorAll('.song')).find(s => /Salamat/.test(s.textContent));

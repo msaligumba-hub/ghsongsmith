@@ -122,6 +122,14 @@
   .chordbox .main { font-size: 13px; color: var(--text2); margin-bottom: 10px; }
   .chordbox .main b { font-family: var(--mono); font-weight: 500; color: var(--ink); margin-left: 6px; }
   .chordbox .fine { font-size: 12px; color: var(--muted); margin-top: 10px; }
+  .chart { font-family: var(--mono); font-size: 13px; line-height: 1.35; white-space: pre; }
+  .chart .ln { padding: 3px 6px; border-radius: 6px; cursor: pointer; border-left: 2px solid transparent; }
+  .chart .ln.now { background: var(--raised); border-left-color: var(--teal); }
+  .chart .cl { color: var(--teal); font-weight: 600; min-height: 1.35em; }
+  .chart .tag { color: var(--muted); font-size: 12px; padding: 8px 6px 0; }
+  .chartbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 10px; font-family: inherit; }
+  .chartbar .hint { font-size: 12px; color: var(--muted); }
+  .chordbox details { margin-top: 12px; padding-top: 8px; }
   .chordgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 6px; }
   .chord { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 4px; border: 1px solid var(--line); border-radius: 8px;
     background: var(--raised); cursor: pointer; font-family: var(--mono); }
@@ -450,18 +458,64 @@
     }).filter(function (x) { return x.c && !isNaN(x.t); });
   }
   function clock(t) { t = Math.round(t); return Math.floor(t / 60) + ':' + ('0' + (t % 60)).slice(-2); }
+  // The AI gives no timing per line, so each line gets a share of the song by its syllables.
+  // The start of the singing can be set by hand with "Lyrics start here" and is remembered per song.
+  var lyricStart = {};
+  try { lyricStart = JSON.parse(localStorage.getItem('gs-lyric-start') || '{}'); } catch (e) { lyricStart = {}; }
+  function syllables(line) {
+    return (line.toLowerCase().match(/[aeiouyáéíóúñ]+/g) || ['x']).length;
+  }
+  function buildChart(s, cs) {
+    var text = s.lyricsUsed || s.lyrics || '';
+    if (!text || s.instrumental) return '';
+    var end = Math.max(s.duration || 0, cs[cs.length - 1].t + 4);
+    var start = Math.min(lyricStart[s.id] || 0, end - 10);
+    var blocks = [], total = 0;
+    text.split('\n').forEach(function (raw) {
+      var line = raw.replace(/\s+$/, '');
+      if (!line.trim()) { total += 1; return; }
+      var tag = /^\s*\[(.+)\]\s*$/.exec(line);
+      if (tag) {
+        var big = /intro|outro|instrumental|solo|interlude|break/i.test(tag[1]);
+        blocks.push({ tag: tag[1], w: big ? 8 : 1 }); total += big ? 8 : 1;
+      } else { var w = syllables(line); blocks.push({ line: line, w: w }); total += w; }
+    });
+    var per = (end - start) / total, t = start;
+    if (!blocks.length) return '';
+    blocks.forEach(function (b) { b.t0 = t; t += b.w * per; b.t1 = t; b.chords = []; });
+    blocks[0].t0 = 0;                               // anything before the first line belongs to it
+    blocks[blocks.length - 1].t1 = 1e9;
+    cs.forEach(function (c) {
+      for (var i = 0; i < blocks.length; i++) if (c.t >= blocks[i].t0 && c.t < blocks[i].t1) { blocks[i].chords.push(c); return; }
+    });
+    return blocks.map(function (b) {
+      var row = '', pos = 0;
+      b.chords.forEach(function (c, i) {
+        var at = b.line ? Math.round((c.t - b.t0) / Math.max(0.1, b.t1 - b.t0) * b.line.length) : pos;
+        at = Math.max(at, pos); row += Array(at - pos + 1).join(' ') + esc(c.c); pos = at + c.c.length + (b.line ? 1 : 2);
+        if (!b.line) row += '  ';
+      });
+      if (b.tag) return '<div class="tag">[' + esc(b.tag) + ']</div>' + (row ? '<div class="ln" data-t0="' + b.t0.toFixed(1) + '" data-t1="' + b.t1.toFixed(1) + '"><div class="cl">' + row + '</div></div>' : '');
+      return '<div class="ln" data-t0="' + b.t0.toFixed(1) + '" data-t1="' + b.t1.toFixed(1) + '">' + (row ? '<div class="cl">' + row + '</div>' : '') + '<div>' + esc(b.line) + '</div></div>';
+    }).join('');
+  }
+
   function chordBox(s) {
     var lists = (s.metas && s.metas.chords) || [], html = '';
     lists.forEach(function (str, v) {
       var cs = parseChords(str); if (!cs.length) return;
       var dur = {};
       cs.forEach(function (x, i) { dur[x.c] = (dur[x.c] || 0) + (i + 1 < cs.length ? cs[i + 1].t : x.t + 2) - x.t; });
+      var chart = buildChart(s, cs);
       var main = Object.keys(dur).sort(function (a, b) { return dur[b] - dur[a]; }).slice(0, 4);
       html += '<div class="chordver" data-k="' + esc(s.id + ':' + v) + '">' +
         '<div class="main">' + (lists.length > 1 ? 'Version ' + (v + 1) + ' · ' : '') + 'Most used<b>' + esc(main.join('  ')) + '</b></div>' +
-        '<div class="chordgrid">' + cs.map(function (x) {
+        (chart ? '<div class="chartbar"><button class="btn small" data-act="lstart" data-id="' + esc(s.id) + '" data-i="' + v + '">Lyrics start here</button>' +
+          (lyricStart[s.id] ? '<button class="btn small" data-act="lreset" data-id="' + esc(s.id) + '">Reset</button>' : '') +
+          '<span class="hint">Timing of the words is a guess. Play the song and tap the first time the singing starts.</span></div><div class="chart">' + chart + '</div>' : '') +
+        '<details' + (chart ? '' : ' open') + '><summary>' + (chart ? 'All chords in order' : 'Chords') + '</summary><div class="chordgrid">' + cs.map(function (x) {
           return '<button class="chord" data-act="seek" data-id="' + esc(s.id) + '" data-i="' + v + '" data-t="' + x.t + '"><b>' + esc(x.c) + '</b><i>' + clock(x.t) + '</i></button>';
-        }).join('') + '</div></div>';
+        }).join('') + '</div></details></div>';
     });
     if (!html) return '';
     return '<div class="chordbox" data-scroll="c:' + esc(s.id) + '">' + html +
@@ -469,7 +523,7 @@
   }
 
   function renderList() {
-    var sig = JSON.stringify([STATE.songs, STATE.laptop && STATE.laptop.online, Object.keys(openLyrics).filter(function (k) { return openLyrics[k]; }),
+    var sig = JSON.stringify([lyricStart, STATE.songs, STATE.laptop && STATE.laptop.online, Object.keys(openLyrics).filter(function (k) { return openLyrics[k]; }),
       Object.keys(openChords).filter(function (k) { return openChords[k]; }), Object.keys(players), $('search').value, Math.floor(Date.now() / 60000)]);
     if (sig === listSig) return;
     listSig = sig;
@@ -575,10 +629,23 @@
       var chips = box.querySelectorAll('.chord'), now = -1;
       for (var n = 0; n < chips.length; n++) if (Number(chips[n].getAttribute('data-t')) <= el.currentTime) now = n;
       for (n = 0; n < chips.length; n++) chips[n].classList.toggle('now', n === now);
+      var lines = box.querySelectorAll('.chart .ln'), cur = null;
+      Array.prototype.forEach.call(lines, function (l) {
+        var on = el.currentTime >= Number(l.getAttribute('data-t0')) && el.currentTime < Number(l.getAttribute('data-t1'));
+        if (on) cur = l;
+        l.classList.toggle('now', on);
+      });
+      if (cur && box.dataset.cur !== cur.getAttribute('data-t0')) {   // follow the song, only when the line changes
+        box.dataset.cur = cur.getAttribute('data-t0');
+        var holder = box.closest('.chordbox');
+        holder.scrollTo({ top: cur.offsetTop - holder.offsetTop - 60, behavior: 'smooth' });
+      }
     });
   }, 300);
 
   $('list').onclick = function (e) {
+    var ln = e.target.closest('.chart .ln');
+    if (ln) { var box = ln.closest('.chordver'); var kk = box.getAttribute('data-k').split(':'); seekTo(kk[0], Number(kk[1]), Number(ln.getAttribute('data-t0'))); return; }
     var b = e.target.closest('button[data-act]'); if (!b) return;
     var id = b.getAttribute('data-id'), i = Number(b.getAttribute('data-i') || 0), act = b.getAttribute('data-act');
     var s = songById(id);
@@ -601,6 +668,12 @@
       openLyrics[id] = !openLyrics[id]; listSig = ''; renderList();
     } else if (act === 'chords') {
       openChords[id] = !openChords[id]; listSig = ''; renderList();
+    } else if (act === 'lstart') {
+      var pl = players[id + ':' + i];
+      if (!pl) { alert('Play the song first, then tap this when the singing starts.'); return; }
+      lyricStart[id] = Math.round(pl.currentTime * 10) / 10; localStorage.setItem('gs-lyric-start', JSON.stringify(lyricStart)); renderList();
+    } else if (act === 'lreset') {
+      delete lyricStart[id]; localStorage.setItem('gs-lyric-start', JSON.stringify(lyricStart)); renderList();
     } else if (act === 'seek') {
       seekTo(id, i, Number(b.getAttribute('data-t')));
     } else if (act === 'reuse') {
