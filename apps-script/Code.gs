@@ -127,7 +127,7 @@ function apiCreate(pin, form) {
   checkPin_(pin);
   const job = cleanForm_(form || {});
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  lock.waitLock(30000);
   try {
     const sheet = getSheet_();
     const now = new Date().toISOString();
@@ -289,27 +289,42 @@ function workerAction_(body) {
   }
 }
 
+/** The row number of the next song to make (a waiting one, or one stuck in "making"), or 0. Reads only 3 columns. */
+function nextRow_(sheet) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const first = COLUMNS.indexOf('status') + 1;
+  const width = COLUMNS.indexOf('updated') - COLUMNS.indexOf('status') + 1;
+  const block = sheet.getRange(2, first, last - 1, width).getValues();
+  const iStarted = COLUMNS.indexOf('started') - COLUMNS.indexOf('status');
+  const staleBefore = Date.now() - STALE_MINUTES * 60 * 1000;
+  for (let i = 0; i < block.length; i++) {
+    const status = String(block[i][0]);
+    const since = Date.parse(isoCell_(block[i][width - 1]) || isoCell_(block[i][iStarted]) || 0);
+    if (status === 'waiting' || (status === 'making' && since < staleBefore)) return i + 2;
+  }
+  return 0;
+}
+
+function isoCell_(v) { return v instanceof Date ? v.toISOString() : String(v || ''); }
+
 function claimNext_() {
+  // Idle polls (every few seconds) must not touch the lock: a stuck call would block everyone.
+  if (!nextRow_(getSheet_())) return null;
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  lock.waitLock(30000);
   try {
     const sheet = getSheet_();
-    const rows = readRows_(sheet);
-    const staleBefore = Date.now() - STALE_MINUTES * 60 * 1000;
-    for (let i = 0; i < rows.length; i++) {
-      const song = rows[i];
-      const stale = song.status === 'making' && Date.parse(song.updated || song.started || 0) < staleBefore;
-      if (song.status === 'waiting' || stale) {
-        const now = new Date().toISOString();
-        song.status = 'making';
-        song.started = now;
-        song.updated = now;
-        song.progress = 'Starting';
-        writeRow_(sheet, i + 2, song);
-        return workerJob_(song);
-      }
-    }
-    return null;
+    const row = nextRow_(sheet);  // look again: another caller may have taken it
+    if (!row) return null;
+    const song = readRow_(sheet, row);
+    const now = new Date().toISOString();
+    song.status = 'making';
+    song.started = now;
+    song.updated = now;
+    song.progress = 'Starting';
+    writeRow_(sheet, row, song);
+    return workerJob_(song);
   } finally {
     lock.releaseLock();
   }
@@ -374,22 +389,35 @@ function getSheet_() {
   return SpreadsheetApp.openById(id).getSheetByName(SHEET_NAME);
 }
 
+function rowToSong_(row) {
+  const song = {};
+  COLUMNS.forEach(function (c, i) { song[c] = row[i]; });
+  song.id = String(song.id);
+  song.status = String(song.status);
+  ['updated', 'started', 'created', 'finished'].forEach(function (k) { song[k] = isoCell_(song[k]); });
+  song.instrumental = song.instrumental === true || String(song.instrumental).toUpperCase() === 'TRUE';
+  return song;
+}
+
 function readRows_(sheet) {
   const last = sheet.getLastRow();
   if (last < 2) return [];
-  const values = sheet.getRange(2, 1, last - 1, COLUMNS.length).getValues();
-  return values.map(function (row) {
-    const song = {};
-    COLUMNS.forEach(function (c, i) { song[c] = row[i]; });
-    song.id = String(song.id);
-    song.status = String(song.status);
-    song.updated = song.updated instanceof Date ? song.updated.toISOString() : String(song.updated || '');
-    song.started = song.started instanceof Date ? song.started.toISOString() : String(song.started || '');
-    song.created = song.created instanceof Date ? song.created.toISOString() : String(song.created || '');
-    song.finished = song.finished instanceof Date ? song.finished.toISOString() : String(song.finished || '');
-    song.instrumental = song.instrumental === true || String(song.instrumental).toUpperCase() === 'TRUE';
-    return song;
-  });
+  return sheet.getRange(2, 1, last - 1, COLUMNS.length).getValues().map(rowToSong_);
+}
+
+function readRow_(sheet, rowNumber) {
+  return rowToSong_(sheet.getRange(rowNumber, 1, 1, COLUMNS.length).getValues()[0]);
+}
+
+/** Row number of a song id (reads the id column only), or 0. */
+function findRow_(sheet, id) {
+  const last = sheet.getLastRow();
+  if (last < 2) return 0;
+  const ids = sheet.getRange(2, 1, last - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (String(ids[i][0]) === String(id)) return i + 2;
+  }
+  return 0;
 }
 
 function readSongs_() {
@@ -397,7 +425,9 @@ function readSongs_() {
 }
 
 function findSong_(id) {
-  return readSongs_().filter(function (s) { return s.id === String(id); })[0] || null;
+  const sheet = getSheet_();
+  const row = findRow_(sheet, id);
+  return row ? readRow_(sheet, row) : null;
 }
 
 function writeRow_(sheet, rowNumber, song) {
@@ -406,19 +436,15 @@ function writeRow_(sheet, rowNumber, song) {
 
 function updateSong_(id, change) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(20000);
+  lock.waitLock(30000);
   try {
     const sheet = getSheet_();
-    const rows = readRows_(sheet);
-    for (let i = 0; i < rows.length; i++) {
-      if (rows[i].id === String(id)) {
-        const song = change(rows[i]);
-        song.updated = new Date().toISOString();
-        writeRow_(sheet, i + 2, song);
-        return song;
-      }
-    }
-    throw new Error('Song not found');
+    const row = findRow_(sheet, id);
+    if (!row) throw new Error('Song not found');
+    const song = change(readRow_(sheet, row));
+    song.updated = new Date().toISOString();
+    writeRow_(sheet, row, song);
+    return song;
   } finally {
     lock.releaseLock();
   }

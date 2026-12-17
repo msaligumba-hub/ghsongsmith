@@ -49,6 +49,7 @@ Your real `SITE_PIN` (Code.gs ships with `change-me`), your worker key, or `song
 
 ## Changes
 
+- Code.gs (no version bump, paste and redeploy): idle polls no longer take the queue lock, and updates read and write one row instead of the whole sheet, so a slow Google call can no longer block everyone with "lock timeout" errors.
 - 2.2.0: the laptop app has a window (status, a waveform that fills as a song is made, recent songs, update button) and starts ACE-Step without a console window. `Start-Songsmith.bat` and `--console` still run the plain worker.
 - 2.1.0: GH-Songsmith.exe (committed in `dist/`; starts ACE-Step itself and updates itself), a "Check for updates" button on the site, and U in the worker window to check and install.
 - 2.0.0: website is now static (GitHub Pages) and Apps Script is API-only, like GH Scribe. The worker stops a stalled song after 5 minutes (was 20), retries without the lyric helper, and warns when the graphics card has little free memory.
