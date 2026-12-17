@@ -712,7 +712,7 @@ def single_instance():
     """A second copy would take songs from the same queue, so only one window is allowed."""
     s = socket.socket()
     try:
-        s.bind(("127.0.0.1", 47821))
+        s.bind(("127.0.0.1", int(os.environ.get("SONGSMITH_LOCK_PORT") or 47821)))
     except OSError:
         return None
     return s

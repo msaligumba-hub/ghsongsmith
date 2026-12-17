@@ -7,7 +7,7 @@ R = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repo
 OUT = os.path.join(R, "build"); os.makedirs(OUT, exist_ok=True)  # screenshots land here
 T = tempfile.mkdtemp()
 key_file = os.path.join(T, "key")
-env = dict(os.environ, KEY_FILE=key_file, SONGSMITH_TEST_SITE="1", SONGSMITH_CONFIG=os.path.join(T, "songsmith.ini"))
+env = dict(os.environ, KEY_FILE=key_file, SONGSMITH_TEST_SITE="1", SONGSMITH_LOCK_PORT="47899", SONGSMITH_CONFIG=os.path.join(T, "songsmith.ini"))
 procs = []
 def sp(*a, **k): p = subprocess.Popen(*a, **k); procs.append(p); return p
 try:
@@ -38,7 +38,9 @@ try:
     post({"action": "create", "pin": "4321", "args": [{"mode": "write", "title": "FAIL test", "style": "FAILME rock", "lyrics": "x", "duration": 60, "versions": 1, "language": "en"}]})
     time.sleep(22)
     shot("3-recent.png")
-    print("alive:", app.poll() is None)
+    alive = app.poll() is None
+    print("alive:", alive)
+    assert alive, "the app window closed"
 finally:
     for p in procs[::-1]:
         subprocess.run(["taskkill", "/PID", str(p.pid), "/T", "/F"], capture_output=True)
