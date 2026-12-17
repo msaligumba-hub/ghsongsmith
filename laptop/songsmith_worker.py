@@ -28,7 +28,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-VERSION = "2.2.1"
+VERSION = "2.2.2"
 FROZEN = getattr(sys, "frozen", False)  # true when running as GH-Songsmith.exe
 HERE = os.path.dirname(os.path.abspath(sys.executable if FROZEN else __file__))
 # The GitHub repo the update check looks at for a newer version ("owner/name").
@@ -199,6 +199,10 @@ def build_request(job, s, use_lm=None):
             query = re.sub(r"\s{2,}", " ", query).strip()
         query += ". About " + length + " long."
         query += " Instrumental, no vocals." if instrumental else " With a sung vocal and written lyrics."
+        if language == "en" and not instrumental:
+            # ACE-Step ignores vocal_language "en" (it is its default) and lets the lyric helper pick, which can
+            # be Spanish. It does read a language name inside the description.
+            query += " Sung in English."
         req["sample_query"] = query
         req["thinking"] = True
         req["audio_duration"] = duration

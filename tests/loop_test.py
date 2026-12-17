@@ -23,4 +23,8 @@ q=sw.build_request(job,S())["sample_query"]
 assert "instrumental" not in q.lower() and "pure music" not in q.lower() and "sung vocal" in q, q
 q=sw.build_request(dict(job,instrumental=True),S())["sample_query"]
 assert "Instrumental, no vocals" in q and "Instrumental at 82" in q, q
+# English must be asked for in the description: ACE-Step ignores vocal_language "en"
+r=sw.build_request(dict(job,language="en"),S()); assert "Sung in English." in r["sample_query"], r
+r=sw.build_request(dict(job,language="tl"),S()); assert r["vocal_language"]=="tl" and "English" not in r["sample_query"], r
+r=sw.build_request(dict(job,language="en",instrumental=True),S()); assert "English" not in r["sample_query"], r
 print("LOOP OK")
