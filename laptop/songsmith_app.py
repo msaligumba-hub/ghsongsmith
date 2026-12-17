@@ -23,6 +23,7 @@ import urllib.parse
 import webbrowser
 
 import songsmith_worker as sw
+import tray as trayicon
 
 HERE = sw.HERE
 INI = os.environ.get("SONGSMITH_CONFIG") or os.path.join(HERE, "songsmith.ini")
@@ -232,6 +233,8 @@ class App:
         self.engine = None
         self.thread = None
         self.paused = False
+        self.tray = trayicon.Tray(paused=lambda: self.paused)
+        self.has_tray = self.tray.start()
         self.update_msg = ""
         self.update_state = "idle"     # idle, checking, available, installing, done
         self.gpu = ("", None)
@@ -309,10 +312,15 @@ class App:
                                  bg=BG, fg=INK2, activebackground=BG, activeforeground=INK, cursor="hand2")
         self.log_btn.pack(side="left")
         self.keep_var = tk.BooleanVar(value=False)
-        self.keep_box = tk.Checkbutton(foot, text="Keep the song AI loaded when I close this window (faster next start, uses graphics memory)",
+        self.keep_box = tk.Checkbutton(foot, text="Keep the song AI loaded after I quit",
                                        variable=self.keep_var, command=self.keep_changed, font=self.font(9), bg=BG, fg=INK2,
                                        activebackground=BG, activeforeground=INK, selectcolor=SURFACE, relief="flat", bd=0, cursor="hand2")
         self.keep_box.pack(side="right")
+        self.auto_var = tk.BooleanVar(value=trayicon.autostart_enabled() if sw.FROZEN else False)
+        self.auto_box = tk.Checkbutton(foot, text="Start with Windows", variable=self.auto_var, command=self.auto_changed, font=self.font(9),
+                                       bg=BG, fg=INK2, activebackground=BG, activeforeground=INK, selectcolor=SURFACE, relief="flat", bd=0,
+                                       cursor="hand2", state="normal" if sw.FROZEN else "disabled")
+        self.auto_box.pack(side="right", padx=(0, px(16)))
         self.log_box = tk.Text(self.root, height=9, font=(MONO, 9), bg=SURFACE, fg=INK2, relief="flat", wrap="word",
                                highlightbackground=LINE, highlightthickness=1, padx=px(10), pady=px(8), state="disabled")
         self.log_box.tag_configure("warn", foreground=BAD)
@@ -478,14 +486,36 @@ class App:
         return messagebox.askokcancel(title, text, parent=self.root)
 
     def on_close(self):
+        """The window's X: with a tray icon the app keeps working in the background. Quit is in the tray menu."""
+        if self.has_tray:
+            self.root.withdraw()
+        else:
+            self.quit_app()
+
+    def show_window(self):
+        self.root.deiconify()
+        self.root.state("normal")
+        self.root.lift()
+        self.root.focus_force()
+
+    def quit_app(self):
         if self.worker and self.worker.current_job and not self.ask("Close GH Songsmith?", "A song is being made. It goes back in line."):
             return
         self.stop_worker()
         if self.engine:
             self.engine.stop()
+        self.tray.stop()
+        self.closing = True
         self.root.destroy()
 
     # ---------- buttons ----------
+
+    def auto_changed(self):
+        try:
+            trayicon.set_autostart(self.auto_var.get(), trayicon.autostart_command())
+        except Exception as e:
+            self.auto_var.set(not self.auto_var.get())
+            logging.getLogger("songsmith").warning("Could not change start with Windows: %s", e)
 
     def play_file(self, path):
         """Open a finished song in the laptop's own music player."""
@@ -552,6 +582,7 @@ class App:
         self.stop_worker()
         if self.engine:
             self.engine.stop()
+        self.tray.stop()
         # A one-file exe unpacks itself to a temp folder that is deleted when it closes. The new copy must not
         # inherit the old copy's folder, or it starts with missing files (every web call then fails).
         env = {k: v for k, v in os.environ.items() if not k.startswith(("_MEIPASS", "_PYI"))}
@@ -588,15 +619,29 @@ class App:
     def set_state(self, text, color):
         self.state_label.configure(text=text)
         self.dot.itemconfigure(self.dot_item, fill=color)
+        self.tray.set_status({ACCENT: "green", BRASS: "amber", BAD: "red"}.get(color, "grey"), text)
 
     def tick(self):
         try:
+            while True:
+                try:
+                    ev = self.tray.events.get_nowait()
+                except queue.Empty:
+                    break
+                if ev == "show":
+                    self.show_window()
+                elif ev == "pause":
+                    self.toggle_pause()
+                elif ev == "quit":
+                    self.show_window()
+                    self.quit_app()
             self.drain_log()
             if self.worker and hasattr(self, "now_title") and self.now_title.winfo_exists():
                 self.refresh()
         except Exception as e:  # the window must never die because of one bad refresh
             logging.getLogger("songsmith").debug("refresh failed: %s", e)
-        self.root.after(250, self.tick)
+        if not getattr(self, "closing", False):
+            self.root.after(250, self.tick)
 
     def drain_log(self):
         added = False
@@ -730,15 +775,32 @@ class App:
             x = i * (bw + gap)
             c.create_rectangle(x, (H - h) / 2, x + bw, (H + h) / 2, fill=color, width=0)
 
-    def run(self):
+    def run(self, lock=None):
+        if lock is not None:  # a second launch pokes this socket, and we show the window instead of opening another
+            lock.listen(4)
+
+            def listen():
+                while True:
+                    try:
+                        lock.accept()[0].close()
+                        self.tray.events.put("show")
+                    except OSError:
+                        return
+            threading.Thread(target=listen, daemon=True).start()
+        if "--background" in sys.argv and self.has_tray:
+            self.root.withdraw()
         self.root.mainloop()
+
+
+def lock_port():
+    return int(os.environ.get("SONGSMITH_LOCK_PORT") or 47821)
 
 
 def single_instance():
     """A second copy would take songs from the same queue, so only one window is allowed."""
     s = socket.socket()
     try:
-        s.bind(("127.0.0.1", int(os.environ.get("SONGSMITH_LOCK_PORT") or 47821)))
+        s.bind(("127.0.0.1", lock_port()))
     except OSError:
         return None
     return s
@@ -756,13 +818,12 @@ def main():
         return sw.main()
     lock = single_instance()
     if lock is None:
-        import tkinter
-        from tkinter import messagebox
-        r = tkinter.Tk()
-        r.withdraw()
-        messagebox.showinfo("GH Songsmith", "GH Songsmith is already open. Look for its window on the taskbar.")
+        try:  # already running: ask it to show its window
+            socket.create_connection(("127.0.0.1", lock_port()), 2).close()
+        except OSError:
+            pass
         return
-    App().run()
+    App().run(lock)
 
 
 if __name__ == "__main__":
